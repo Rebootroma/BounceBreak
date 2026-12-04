@@ -18,6 +18,16 @@ export function customerInput(issue: IssueLike, comments: CommentLike[], appAcco
   return items;
 }
 
+const STOP = new Set(["the", "and", "is", "was", "from", "with", "for", "not", "has", "have", "are"]);
+const tokens = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !STOP.has(t));
+
+function supported(text: string, source: string): boolean {
+  const want = tokens(text);
+  if (want.length === 0) return false;
+  const have = new Set(tokens(source));
+  return want.filter((t) => have.has(t)).length * 2 >= want.length;
+}
+
 export function parseFacts(raw: string, input: CustomerText[]): Fact[] {
   try {
     const stripped = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -30,7 +40,7 @@ export function parseFacts(raw: string, input: CustomerText[]): Fact[] {
       const { text, sourceId } = item as { text?: unknown; sourceId?: unknown };
       if (typeof text !== "string" || text.trim() === "" || typeof sourceId !== "string") continue;
       const src = byId.get(sourceId);
-      if (!src) continue;
+      if (!src || !supported(text, src.text)) continue;
       facts.push({ text: text.trim(), sourceId, at: src.at });
       if (facts.length === MAX_FACTS) break;
     }

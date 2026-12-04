@@ -32,7 +32,10 @@ export async function extractFacts(
       timeout,
     ]);
     const content = response.choices[0]?.message?.content;
-    const facts = parseFacts(typeof content === "string" ? content : "", input);
+    const raw = Array.isArray(content)
+      ? content.map((p) => (p.type === "text" ? p.text : "")).join("")
+      : (content ?? "");
+    const facts = parseFacts(raw, input);
     if (facts.length > 0) return { facts, kind: "ai" };
   } catch {
     // fall through to verbatim

@@ -37,17 +37,17 @@ test("parseFacts returns [] on garbage", () => {
 });
 
 test("parseFacts drops unknown sourceId and copies at", () => {
-  const raw = JSON.stringify([{ text: "a", sourceId: "c1" }, { text: "b", sourceId: "zzz" }]);
-  assert.deepEqual(parseFacts(raw, input), [{ text: "a", sourceId: "c1", at: "2026-12-01T10:00:00.000Z" }]);
+  const raw = JSON.stringify([{ text: "Windows", sourceId: "c1" }, { text: "Windows", sourceId: "zzz" }]);
+  assert.deepEqual(parseFacts(raw, input), [{ text: "Windows", sourceId: "c1", at: "2026-12-01T10:00:00.000Z" }]);
 });
 
 test("parseFacts caps at 6", () => {
-  const raw = JSON.stringify(Array.from({ length: 8 }, (_, i) => ({ text: `f${i}`, sourceId: "c1" })));
+  const raw = JSON.stringify(Array.from({ length: 8 }, (_, i) => ({ text: `Windows ${i}`, sourceId: "c1" })));
   assert.equal(parseFacts(raw, input).length, 6);
 });
 
 test("parseFacts tolerates json fence", () => {
-  const raw = '```json\n[{"text":"a","sourceId":"c1"}]\n```';
+  const raw = '```json\n[{"text":"Windows 11","sourceId":"c1"}]\n```';
   assert.equal(parseFacts(raw, input).length, 1);
 });
 
@@ -105,4 +105,19 @@ test("briefAdf ai", () => {
   assert.ok(lines.includes("Customer already answered (don't re-ask)"));
   assert.ok(lines.includes("AI-extracted"));
   assert.ok(lines.includes("Windows 11 (comment 10:00)"));
+});
+
+test("parseFacts keeps paraphrase, drops unrelated text for real sourceId", () => {
+  const src: CustomerText[] = [{ id: "c1", at: "t", text: "I'm on macOS 15.1.", source: "comment" }];
+  const raw = JSON.stringify([
+    { text: "OS: macOS 15.1", sourceId: "c1" },
+    { text: "Customer is in Berlin", sourceId: "c1" },
+  ]);
+  assert.deepEqual(parseFacts(raw, src).map((f) => f.text), ["OS: macOS 15.1"]);
+});
+
+test("extractFacts handles array-form content", async () => {
+  const chat = (async () => ({ choices: [{ message: { content: [{ type: "text", text: '[{"text":"Windows 11","sourceId":"c1"}]' }] } }] })) as never;
+  const r = await extractFacts(input, { chat, timeoutMs: 1000 });
+  assert.equal(r.kind, "ai");
 });
