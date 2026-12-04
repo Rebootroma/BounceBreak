@@ -28,3 +28,13 @@ test("skips unknown teams, null requestType when absent", () => {
   assert.equal(out[0].requestType, null);
   assert.equal(mapHistoryIssues([issue("A-5", "Access", "x")], F, null)[0].requestType, null);
 });
+
+test("falls back to statuscategorychangedate when resolutiondate is missing", () => {
+  const kept = issue("A-6", "Access");
+  delete (kept.fields as Record<string, unknown>).resolutiondate;
+  (kept.fields as Record<string, unknown>).statuscategorychangedate = "2026-11-02T00:00:00Z";
+  const none = issue("A-7", "Access");
+  delete (none.fields as Record<string, unknown>).resolutiondate;
+  const out = mapHistoryIssues([kept, none], F, RT);
+  assert.deepEqual(out.map((o) => [o.issueKey, o.resolvedAt]), [["A-6", "2026-11-02T00:00:00Z"]]);
+});

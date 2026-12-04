@@ -33,7 +33,7 @@ const adfText = (node: unknown): string => {
 
 export async function getIssueContext(issueKey: string): Promise<IssueContext> {
   const fi = await fieldInfo();
-  const fields = ["issuetype", "project", "resolutiondate", "description", "created", ...(fi ? [fi.id] : [])];
+  const fields = ["issuetype", "project", "resolutiondate", "status", "description", "created", ...(fi ? [fi.id] : [])];
   const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}?fields=${fields.join(",")}`);
   const issue = (await jsonOrThrow(res, "get issue")) as { fields: Record<string, any> };
   const f = issue.fields;
@@ -46,7 +46,7 @@ export async function getIssueContext(issueKey: string): Promise<IssueContext> {
     requestType,
     issueType: f.issuetype?.name ?? "",
     projectKey: f.project?.key ?? issueKey.split("-")[0],
-    resolved: Boolean(f.resolutiondate),
+    resolved: Boolean(f.resolutiondate) || f.status?.statusCategory?.key === "done",
     currentTeam: fi ? teamOf(f[fi.id]) : null,
     description: f.description ? adfText(f.description) || null : null,
     created: f.created ?? "",
@@ -73,9 +73,9 @@ export async function searchHistory(projectKey: string, fieldId: string): Promis
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
-      jql: `project = "${projectKey}" AND resolution IS NOT EMPTY AND "${fieldId}" IS NOT EMPTY ORDER BY resolutiondate DESC`,
+      jql: `project = "${projectKey}" AND statusCategory = Done AND "${fieldId}" IS NOT EMPTY ORDER BY updated DESC`,
       maxResults: 50,
-      fields: ["issuetype", "resolutiondate", fieldId, ...(rtId ? [rtId] : [])],
+      fields: ["issuetype", "resolutiondate", "statuscategorychangedate", fieldId, ...(rtId ? [rtId] : [])],
     }),
   });
   const data = (await jsonOrThrow(res, "search history")) as { issues?: RawIssue[] };

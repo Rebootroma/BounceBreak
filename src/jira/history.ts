@@ -19,7 +19,7 @@ export function mapHistoryIssues(
   const out: HistoryTicket[] = [];
   for (const i of issues) {
     const finalTeam = teamOf(i.fields[fieldId]);
-    const resolvedAt = i.fields.resolutiondate;
+    const resolvedAt = i.fields.resolutiondate ?? i.fields.statuscategorychangedate;
     if (!finalTeam || typeof resolvedAt !== "string") continue;
     const rt = requestTypeFieldId
       ? (i.fields[requestTypeFieldId] as { requestType?: { name?: unknown } } | null | undefined)?.requestType?.name
