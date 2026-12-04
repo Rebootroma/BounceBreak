@@ -25,6 +25,8 @@ export function worstPairLine(stats: Stats): string {
   return p ? `${p.a} ↔ ${p.b}: ${p.count} hops (${list(p.issueKeys)})` : "None";
 }
 
+export const EXCEPTION_BRIEF_HEADER = "BounceBreak SLA exception brief";
+
 export function exceptionBriefMarkdown(
   stats: Stats, intercepts: Intercept[], hops: Hop[], _days: number,
 ): string {
@@ -36,6 +38,7 @@ export function exceptionBriefMarkdown(
   });
   const keysIn = (f: (i: Intercept) => boolean) => intercepts.filter(f).map((i) => i.issueKey);
   return [
+    `## ${EXCEPTION_BRIEF_HEADER}`,
     "## Summary",
     ...summaryLines(stats, intercepts),
     "",

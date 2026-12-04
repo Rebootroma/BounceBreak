@@ -8,7 +8,7 @@ export type PanelDeps = {
   store: ReturnType<typeof createStore>;
   jira: Pick<
     typeof service,
-    | "getIssueContext" | "getComments" | "getAppAccountId" | "findOwningTeamFieldId"
+    | "getIssueContext" | "getComments" | "findOwningTeamFieldId"
     | "setOwningTeam" | "postInternalComment"
   >;
   chat: LlmDeps["chat"];
@@ -49,12 +49,8 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps):
   const routedTo = action.kind === "pick" ? action.team : (proposal.team as Team);
   const hops = await store.getHops(issueKey);
 
-  const [ctx, comments, appId] = await Promise.all([
-    jira.getIssueContext(issueKey),
-    jira.getComments(issueKey),
-    jira.getAppAccountId(),
-  ]);
-  const input = customerInput({ description: ctx.description, created: ctx.created }, comments, appId);
+  const [ctx, comments] = await Promise.all([jira.getIssueContext(issueKey), jira.getComments(issueKey)]);
+  const input = customerInput({ description: ctx.description, created: ctx.created }, comments);
   const { facts, kind } = await extractFacts(input, { chat, timeoutMs: 10000 });
 
   if (!(action.kind === "accept" && proposal.keep)) {

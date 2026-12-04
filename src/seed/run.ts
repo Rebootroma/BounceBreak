@@ -11,10 +11,9 @@ export type SeedJira = {
   ensureField(mode: "forge" | "select", options: readonly Team[]): Promise<string>;
   ensureFieldOnScreens(projectKey: string, fieldId: string): Promise<void>;
   getServiceDeskId(projectKey: string): Promise<string | null>;
-  listRequestTypes(serviceDeskId: string): Promise<string[]>;
-  createRequestType(serviceDeskId: string, name: string): Promise<void>;
+  listRequestTypes(serviceDeskId: string): Promise<Array<{ id: string; name: string }>>;
   findSeedIssue(projectKey: string, summary: string): Promise<string | null>;
-  createRequest(serviceDeskId: string, requestType: string, summary: string, description: string): Promise<string>;
+  createRequest(serviceDeskId: string, requestTypeId: string, summary: string, description: string): Promise<string>;
   getSeedIssueState(issueKey: string, fieldId: string): Promise<{ labels: string[]; team: Team | null; statusCategory: string | null }>;
   listCommentBodies(issueKey: string): Promise<string[]>;
   addLabel(issueKey: string): Promise<void>;
@@ -50,6 +49,33 @@ export function pickResolveTransition<T extends RawTransition>(transitions: read
     done.find((t) => !bad.test(label(t))) ??
     done[0]
   );
+}
+
+export type RequestTypeRef = { id: string; name: string };
+
+const KEYWORDS: Record<string, RegExp> = {
+  "VPN access": /it help|network|vpn|access/i,
+  "Laptop setup": /hardware|laptop|computer/i,
+  "Account unlock": /account|password|login/i,
+};
+
+/** Maps logical seed request types onto the desk's existing ones (apps cannot create request types). Each existing type is used once. */
+export function mapRequestTypes(logical: string[], existing: RequestTypeRef[]): Map<string, RequestTypeRef> {
+  const used = new Set<string>();
+  const out = new Map<string, RequestTypeRef>();
+  const take = (name: string, rt: RequestTypeRef | undefined) => {
+    if (!rt) return;
+    used.add(rt.id);
+    out.set(name, rt);
+  };
+  const free = () => existing.filter((e) => !used.has(e.id));
+  for (const name of logical) take(name, free().find((e) => e.name.toLowerCase() === name.toLowerCase()));
+  for (const name of logical) {
+    if (out.has(name)) continue;
+    const kw = KEYWORDS[name];
+    take(name, (kw ? free().find((e) => kw.test(e.name)) : undefined) ?? free().find((e) => !/email/i.test(e.name)));
+  }
+  return out;
 }
 
 /** Runs `worker` over `items` with at most `limit` in flight; `canStart` is checked before each item. */
@@ -94,19 +120,8 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
   await jira.saveConfig({ fieldId, fieldMode: mode, projectKey });
   await jira.ensureFieldOnScreens(projectKey, fieldId);
 
-  const have = new Set(await jira.listRequestTypes(sd));
-  let refused: string | null = null;
-  for (const name of plan.requestTypes) {
-    if (have.has(name)) continue;
-    try {
-      await jira.createRequestType(sd, name);
-      created++;
-    } catch (e) {
-      if (isAuthError(e)) throw e;
-      refused ??= `${name}: ${msgOf(e).slice(0, 200)}`;
-    }
-  }
-  if (refused !== null) warnings.push(`Request types not created — ${refused} — seed uses issue type history`);
+  const rtMap = mapRequestTypes(plan.requestTypes, await jira.listRequestTypes(sd));
+  const missingRt = new Set<string>();
 
   // Finds or creates the ticket; null when creation failed (warning already recorded).
   const ensureTicket = async (t: { summary: string; requestType: string; description: string }) => {
@@ -116,7 +131,15 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
         reused++;
         return existing;
       }
-      const key = await jira.createRequest(sd, t.requestType, t.summary, t.description);
+      const rt = rtMap.get(t.requestType);
+      if (!rt) {
+        if (!missingRt.has(t.requestType)) {
+          missingRt.add(t.requestType);
+          warnings.push(`No request type available for ${t.requestType}`);
+        }
+        return null;
+      }
+      const key = await jira.createRequest(sd, rt.id, t.summary, t.description);
       created++;
       return key;
     } catch (e) {
@@ -181,27 +204,17 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
   return { created, reused, warnings };
 }
 
-/** Request-type ids, fetched once per run (after type creation); concurrent callers share one promise. */
-export function requestTypeResolver(fetchMap: (sd: string) => Promise<Map<string, string>>) {
-  let p: Promise<Map<string, string>> | undefined;
-  return (sd: string) => (p ??= fetchMap(sd));
-}
-
 export async function realSeedJira(accountId: string): Promise<SeedJira> {
   const s = await import("../jira/service");
-  const resolveRt = requestTypeResolver(s.requestTypeMap);
   return {
     isProjectAdmin: (k) => s.isProjectAdmin(k, accountId),
     getFieldMode: s.getSeedFieldMode,
     ensureField: s.ensureOwningTeamField,
     ensureFieldOnScreens: s.ensureFieldOnScreens,
     getServiceDeskId: s.getServiceDeskId,
-    listRequestTypes: s.listRequestTypeNames,
-    createRequestType: s.createRequestType,
+    listRequestTypes: s.listRequestTypes,
     findSeedIssue: s.findSeedIssue,
-    createRequest: async (sd, rt, summary, description) => {
-      return s.createSeedRequest(sd, rt, summary, description, await resolveRt(sd));
-    },
+    createRequest: s.createSeedRequest,
     getSeedIssueState: s.getSeedIssueState,
     listCommentBodies: s.listSeedCommentBodies,
     addLabel: s.addSeedLabel,

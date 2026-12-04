@@ -8,7 +8,9 @@ const issue = { description: "VPN fails on my laptop", created: "2026-12-01T09:0
 const comments = [
   { id: "c1", created: "2026-12-01T10:00:00.000Z", public: true, authorAccountId: "cust", text: "Windows 11, Cisco client" },
   { id: "c2", created: "2026-12-01T11:00:00.000Z", public: false, authorAccountId: "agent", text: "internal note" },
-  { id: "c3", created: "2026-12-01T12:00:00.000Z", public: true, authorAccountId: "app", text: "BounceBreak brief" },
+  { id: "c3", created: "2026-12-01T12:00:00.000Z", public: true, authorAccountId: "app", text: "BounceBreak handoff brief Network → Desktop" },
+  { id: "c5", created: "2026-12-01T12:30:00.000Z", public: true, authorAccountId: "app", text: "BounceBreak SLA exception brief Summary" },
+  { id: "c6", created: "2026-12-01T12:40:00.000Z", public: true, authorAccountId: "app", text: "I'm on macOS 15.1." },
   { id: "c4", created: "2026-12-01T13:00:00.000Z", public: true, authorAccountId: "cust", text: "Still failing" },
 ];
 const input: CustomerText[] = [
@@ -20,15 +22,15 @@ const hops: Hop[] = [
   { id: "h2", issueKey: "H-1", from: "Desktop", to: "Network", actorAccountId: null, at: "2026-12-01T11:00:00.000Z" },
 ];
 
-test("customerInput excludes private and app comments, newest first", () => {
-  const out = customerInput(issue, comments, "app");
-  assert.deepEqual(out.map((c) => c.id), ["c4", "c1", "description"]);
-  assert.equal(out[2].source, "description");
-  assert.equal(out[2].at, issue.created);
+test("customerInput drops internal and own-brief comments, keeps app-authored customer text, newest first", () => {
+  const out = customerInput(issue, comments);
+  assert.deepEqual(out.map((c) => c.id), ["c4", "c6", "c1", "description"]);
+  assert.equal(out[3].source, "description");
+  assert.equal(out[3].at, issue.created);
 });
 
 test("customerInput skips null description", () => {
-  const out = customerInput({ description: null, created: issue.created }, [], null);
+  const out = customerInput({ description: null, created: issue.created }, []);
   assert.deepEqual(out, []);
 });
 

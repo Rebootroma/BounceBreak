@@ -1,4 +1,5 @@
 import { toAdfParagraph } from "../jira/rest";
+import { EXCEPTION_BRIEF_HEADER } from "./exception-brief";
 import type { CustomerText, Fact, Hop, Team } from "../types";
 
 const MAX_FACTS = 6;
@@ -7,9 +8,12 @@ const MAX_TEXT = 200;
 type IssueLike = { description: string | null; created: string };
 type CommentLike = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
 
-export function customerInput(issue: IssueLike, comments: CommentLike[], appAccountId: string | null): CustomerText[] {
+export const BRIEF_HEADER = "BounceBreak handoff brief";
+
+/** Own output (handoff or exception brief) is never customer input; author is not checked because seeded customer comments are app-authored. */
+export function customerInput(issue: IssueLike, comments: CommentLike[]): CustomerText[] {
   const items: CustomerText[] = comments
-    .filter((c) => c.public && c.authorAccountId !== appAccountId && c.text.trim() !== "")
+    .filter((c) => c.public && c.text.trim() !== "" && !c.text.trimStart().startsWith(BRIEF_HEADER) && !c.text.trimStart().startsWith(EXCEPTION_BRIEF_HEADER))
     .map((c) => ({ id: c.id, at: c.created, text: c.text, source: "comment" as const }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   if (issue.description && issue.description.trim() !== "") {
@@ -60,7 +64,7 @@ export function briefAdf(args: { hops: Hop[]; routedTo: Team; facts: Fact[]; kin
   const { hops, routedTo, facts, kind, proposalWhy } = args;
   const heading = (text: string) => ({ type: "heading", attrs: { level: 3 }, content: [{ type: "text", text }] });
   const chain = hops.length ? [hops[0].from, ...hops.map((h) => h.to)].join(" → ") : "";
-  const content: object[] = [heading("BounceBreak handoff brief")];
+  const content: object[] = [heading(BRIEF_HEADER)];
   if (chain) content.push(toAdfParagraph(chain));
   content.push(toAdfParagraph(`Routed to ${routedTo} — ${proposalWhy}`));
   if (kind === "ai") {
