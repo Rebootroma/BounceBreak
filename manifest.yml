@@ -4,6 +4,23 @@ modules:
       function: trigger-handler
       events:
         - avi:jira:updated:issue
+  jira:customField:
+    - key: owning-team
+      name: Owning team
+      description: Team that owns this ticket (BounceBreak)
+      type: string
+      view:
+        resource: field-view
+        render: native
+        experience:
+          - issue-view
+      edit:
+        resource: field-edit
+        render: native
+        isInline: true
+        experience:
+          - issue-view
+          - issue-create
   jira:issuePanel:
     - key: bouncebreak-panel
       title: BounceBreak
@@ -119,6 +136,10 @@ resources:
     path: src/frontend/panel.jsx
   - key: page
     path: src/frontend/page.jsx
+  - key: field-view
+    path: src/frontend/field-view.jsx
+  - key: field-edit
+    path: src/frontend/field-edit.jsx
 app:
   runtime:
     name: nodejs22.x
