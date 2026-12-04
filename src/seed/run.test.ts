@@ -76,7 +76,7 @@ test("open tickets never get setOwningTeam; resolved all do", async () => {
 test("request type refusal warns and continues", async () => {
   const { jira } = fake({ createRequestType: async () => { throw new Error("403"); } });
   const r = await runSeed("D", jira);
-  assert.ok(r.warnings.includes("Request types not created — seed uses issue type history"));
+  assert.ok(r.warnings.some((w) => w.startsWith("Request types not created — ") && w.includes(": 403 — seed uses")));
   assert.equal(r.warnings.filter((w) => w.startsWith("Request types not created")).length, 1);
   assert.equal(r.created, 15);
 });
@@ -177,10 +177,10 @@ test("request-type map is fetched once under concurrency", async () => {
   assert.ok(maps.every((m) => m === maps[0]));
 });
 
-test("request type refusal warning includes the status", async () => {
+test("request type refusal warning includes name and message", async () => {
   const { jira } = fake({ createRequestType: async () => { throw new Error("create request type failed (400): x"); } });
   const r = await runSeed("D", jira);
-  assert.ok(r.warnings.includes("Request types not created (400) — seed uses issue type history"));
+  assert.ok(r.warnings.includes(`Request types not created — ${seedPlan().requestTypes[0]}: create request type failed (400): x — seed uses issue type history`));
 });
 
 test("pickResolveTransition prefers resolve over cancel", () => {

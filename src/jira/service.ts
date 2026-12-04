@@ -99,6 +99,20 @@ type Comment = { id: string; created: string; public: boolean; authorAccountId: 
 
 export async function getComments(issueKey: string): Promise<Comment[]> {
   const res = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment?limit=100`);
+  if (res.status === 404) {
+    // No request type (e.g. seeded while request types were missing): the servicedesk endpoint 404s, the platform one works.
+    const pr = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/comment?maxResults=100`);
+    const pd = (await jsonOrThrow(pr, "get comments")) as {
+      comments?: Array<{ id: string; created?: string; author?: { accountId?: string }; body?: unknown }>;
+    };
+    return (pd.comments ?? []).map((c) => ({
+      id: String(c.id),
+      created: c.created ?? "",
+      public: true,
+      authorAccountId: c.author?.accountId ?? "",
+      text: typeof c.body === "string" ? c.body : adfText(c.body),
+    }));
+  }
   const data = (await jsonOrThrow(res, "get comments")) as {
     values?: Array<{ id: string; created?: { iso8601?: string }; public: boolean; author?: { accountId?: string }; body?: string }>;
   };
