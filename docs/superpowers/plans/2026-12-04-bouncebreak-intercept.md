@@ -486,4 +486,14 @@ Skip this task if Task 1 chose select mode.
 
 ## Spike result
 
-_(filled in by Task 1)_
+**PASS — `FIELD_MODE = "forge"`.** Run on 2026-12-04, site bouncebreakdemo.atlassian.net, project HD (JSM, company-managed), ticket HD-1. Three UI edits through the Forge field editor: Network, then Desktop, then Network.
+
+- The Forge field was created as `customfield_10045`, with `schema.custom = ari:cloud:ecosystem::extension/79a3ad43-…/d7dd203e-…/static/owning-team`. It shows a `DEV` badge in the development environment. The admin Fields page lagged; `/rest/api/3/field/search?query=` found it at once.
+- Each edit fired `avi:jira:updated:issue` once with `selfGenerated: false` and `changelog.id` present (`10001`, `10002`, `10003`).
+- Item shape in the **trigger payload**: `{ field: "Owning team", fieldtype: "custom", fieldId: "customfield_10045", from?, to }`.
+  - There are **no `fromString`/`toString`** keys.
+  - On the first set, **`from` is omitted**, not null.
+  - In the REST changelog, `from`/`fromString` and `to`/`toString` all hold the team string.
+- `customFieldsStatus: "INCLUDED"`. `customFields.customfield_10010` (JSM request type) carries `requestType.name` (`"Get IT help"`).
+- Defect found: `extractHop` crashed (`TypeError: Cannot read properties of undefined (reading 'trim')` in `normalizeTeam`) when `from` was absent. Every hop on the live site failed until this was fixed.
+- To show on issues, the field must be on the project's view/edit screens. The seed does this. For the spike it was added to HD screens 10007, 10009 and 10011 by REST.
