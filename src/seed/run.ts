@@ -2,6 +2,8 @@ import { TEAMS, type Team } from "../types.ts";
 import type { Config } from "../store/records.ts";
 import { seedPlan } from "./plan.ts";
 
+export const SEED_LABEL = "bouncebreak-seed";
+
 export type SeedJira = {
   isProjectAdmin(projectKey: string): Promise<boolean>;
   getFieldMode(): Promise<"forge" | "select">;
@@ -11,17 +13,21 @@ export type SeedJira = {
   getServiceDeskId(projectKey: string): Promise<string | null>;
   listRequestTypes(serviceDeskId: string): Promise<string[]>;
   createRequestType(serviceDeskId: string, name: string): Promise<void>;
-  findSeedIssue(summary: string): Promise<string | null>;
+  findSeedIssue(projectKey: string, summary: string): Promise<string | null>;
   createRequest(serviceDeskId: string, requestType: string, summary: string, description: string): Promise<string>;
+  getSeedIssueState(issueKey: string, fieldId: string): Promise<{ labels: string[]; team: Team | null; statusCategory: string | null }>;
+  listCommentBodies(issueKey: string): Promise<string[]>;
   addLabel(issueKey: string): Promise<void>;
   setOwningTeam(issueKey: string, fieldId: string, team: Team): Promise<void>;
-  /** Transitions to a done-category status; false when no such transition exists. */
+  /** Transitions to a done-category status; false when none exists, throws if Jira refuses. */
   resolveIssue(issueKey: string): Promise<boolean>;
   addPublicComment(issueKey: string, body: string): Promise<void>;
   saveConfig(c: Config): Promise<void>;
 };
 
 export type SeedResult = { created: number; reused: number; warnings: string[] };
+
+const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedResult> {
   if (!(await jira.isProjectAdmin(projectKey))) throw new Error("Project admin required to seed");
@@ -51,27 +57,65 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
   }
   if (refused) warnings.push("Request types not created — seed uses issue type history");
 
-  for (const t of plan.resolved) {
-    if (await jira.findSeedIssue(t.summary)) {
-      reused++;
-      continue;
+  // Finds or creates the ticket; null when creation failed (warning already recorded).
+  const ensureTicket = async (t: { summary: string; requestType: string; description: string }) => {
+    try {
+      const existing = await jira.findSeedIssue(projectKey, t.summary);
+      if (existing) {
+        reused++;
+        return existing;
+      }
+      const key = await jira.createRequest(sd, t.requestType, t.summary, t.description);
+      created++;
+      return key;
+    } catch (e) {
+      warnings.push(`Could not create "${t.summary}" — ${msgOf(e)}`);
+      return null;
     }
-    const key = await jira.createRequest(sd, t.requestType, t.summary, t.description);
-    created++;
-    await jira.addLabel(key);
-    await jira.setOwningTeam(key, fieldId, t.finalTeam);
-    if (!(await jira.resolveIssue(key))) warnings.push(`Could not resolve ${key} — no done transition`);
+  };
+  const step = async (key: string, what: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (e) {
+      warnings.push(`${what} failed for ${key} — ${msgOf(e)}`);
+    }
+  };
+
+  for (const t of plan.resolved) {
+    const key = await ensureTicket(t);
+    if (!key) continue;
+    let state: { labels: string[]; team: Team | null; statusCategory: string | null } | null = null;
+    await step(key, "Read state", async () => {
+      state = await jira.getSeedIssueState(key, fieldId);
+    });
+    if (!state) continue;
+    const st = state as { labels: string[]; team: Team | null; statusCategory: string | null };
+    if (!st.labels.includes(SEED_LABEL)) await step(key, "Label", () => jira.addLabel(key));
+    if (st.team !== t.finalTeam) await step(key, "Set team", () => jira.setOwningTeam(key, fieldId, t.finalTeam));
+    if (st.statusCategory !== "done") {
+      try {
+        if (!(await jira.resolveIssue(key))) warnings.push(`Could not resolve ${key} — no done transition`);
+      } catch (e) {
+        warnings.push(`Could not resolve ${key} — ${msgOf(e)}`);
+      }
+    }
   }
 
   for (const t of plan.open) {
-    if (await jira.findSeedIssue(t.summary)) {
-      reused++;
-      continue;
+    const key = await ensureTicket(t);
+    if (!key) continue;
+    let labels: string[] | null = null;
+    let bodies: string[] | null = null;
+    await step(key, "Read state", async () => {
+      labels = (await jira.getSeedIssueState(key, fieldId)).labels;
+      bodies = (await jira.listCommentBodies(key)).map((b) => b.trim());
+    });
+    if (!labels || !bodies) continue;
+    if (!(labels as string[]).includes(SEED_LABEL)) await step(key, "Label", () => jira.addLabel(key));
+    for (const c of t.comments) {
+      if ((bodies as string[]).includes(c.trim())) continue;
+      await step(key, "Comment", () => jira.addPublicComment(key, c));
     }
-    const key = await jira.createRequest(sd, t.requestType, t.summary, t.description);
-    created++;
-    await jira.addLabel(key);
-    for (const c of t.comments) await jira.addPublicComment(key, c);
   }
 
   return { created, reused, warnings };
@@ -79,6 +123,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
 
 export async function realSeedJira(): Promise<SeedJira> {
   const s = await import("../jira/service.ts");
+  let rtIds: Map<string, string> | undefined; // request-type ids, fetched once per run (after type creation)
   return {
     isProjectAdmin: s.isProjectAdmin,
     getFieldMode: s.getSeedFieldMode,
@@ -88,7 +133,12 @@ export async function realSeedJira(): Promise<SeedJira> {
     listRequestTypes: s.listRequestTypeNames,
     createRequestType: s.createRequestType,
     findSeedIssue: s.findSeedIssue,
-    createRequest: s.createSeedRequest,
+    createRequest: async (sd, rt, summary, description) => {
+      rtIds ??= await s.requestTypeMap(sd);
+      return s.createSeedRequest(sd, rt, summary, description, rtIds);
+    },
+    getSeedIssueState: s.getSeedIssueState,
+    listCommentBodies: s.listSeedCommentBodies,
     addLabel: s.addSeedLabel,
     setOwningTeam: s.setOwningTeam,
     resolveIssue: s.resolveSeedIssue,
