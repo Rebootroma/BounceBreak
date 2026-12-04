@@ -4,6 +4,7 @@ export type WorstPair = { a: Team; b: Team; count: number; issueKeys: string[] }
 export type Stats = {
   caught: number; prevented: number; dismissed: number; rebounced: number;
   worstPair: WorstPair | null; open: string[];
+  keys: { caught: string[]; prevented: string[]; dismissed: string[]; rebounced: string[] };
 };
 
 export function computeStats(
@@ -27,11 +28,19 @@ export function computeStats(
   for (const p of pairs.values()) {
     if (!worstPair || p.count > worstPair.count) worstPair = p;
   }
+  const keysOf = (f: (i: Intercept) => boolean) => ints.filter(f).map((i) => i.issueKey);
+  const keys = {
+    caught: keysOf(() => true),
+    prevented: keysOf((i) => i.state === "prevented" || i.state === "prevented-manual"),
+    dismissed: keysOf((i) => i.state === "dismissed"),
+    rebounced: keysOf((i) => i.rebounces > 0),
+  };
   return {
-    caught: ints.length,
-    prevented: ints.filter((i) => i.state === "prevented" || i.state === "prevented-manual").length,
-    dismissed: ints.filter((i) => i.state === "dismissed").length,
-    rebounced: ints.filter((i) => i.rebounces > 0).length,
+    caught: keys.caught.length,
+    prevented: keys.prevented.length,
+    dismissed: keys.dismissed.length,
+    rebounced: keys.rebounced.length,
+    keys,
     worstPair,
     open: ints.filter((i) => i.state === "open").map((i) => i.issueKey),
   };

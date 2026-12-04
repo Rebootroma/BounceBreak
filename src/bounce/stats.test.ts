@@ -25,6 +25,7 @@ test("computeStats counts states, worst unordered pair, open list", () => {
   assert.equal(s.prevented, 1);
   assert.equal(s.dismissed, 1);
   assert.deepEqual(s.open, ["H-3"]);
+  assert.deepEqual(s.keys, { caught: ["H-1", "H-2", "H-3"], prevented: ["H-1"], dismissed: ["H-2"], rebounced: [] });
   assert.equal(s.worstPair?.a, "Desktop");
   assert.equal(s.worstPair?.b, "Network");
   assert.equal(s.worstPair?.count, 3);
@@ -34,12 +35,14 @@ test("computeStats counts states, worst unordered pair, open list", () => {
 test("prevented includes prevented-manual", () => {
   const s = computeStats([icpt("H-1", "prevented"), icpt("H-2", "prevented-manual")], [], range);
   assert.equal(s.prevented, 2);
+  assert.deepEqual(s.keys.prevented, ["H-1", "H-2"]);
   assert.equal(s.worstPair, null);
 });
 
 test("rebounced counts intercepts with rebounces > 0", () => {
   const s = computeStats([icpt("H-1", "prevented", { rebounces: 2 }), icpt("H-2", "prevented")], [], range);
   assert.equal(s.rebounced, 1);
+  assert.deepEqual(s.keys.rebounced, ["H-1"]);
 });
 
 test("records outside the range are excluded", () => {

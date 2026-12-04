@@ -4,21 +4,29 @@ import ForgeReconciler, {
 } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
-const Tile = ({ label, value }) => (
+const MAX_KEYS = 10;
+
+const KeyLinks = ({ keys, limit }) => {
+  const shown = limit ? keys.slice(0, limit) : keys;
+  const more = keys.length - shown.length;
+  return (
+    <Inline space="space.100" shouldWrap>
+      {shown.map((k) => (
+        <Link key={k} href={`/browse/${k}`}>{k}</Link>
+      ))}
+      {more > 0 ? <Text>+{more} more</Text> : null}
+    </Inline>
+  );
+};
+
+const Tile = ({ label, value, keys }) => (
   <Box padding="space.200">
     <Stack space="space.050">
       <Heading size="xlarge">{String(value)}</Heading>
       <Text>{label}</Text>
+      <KeyLinks keys={keys} limit={MAX_KEYS} />
     </Stack>
   </Box>
-);
-
-const KeyLinks = ({ keys }) => (
-  <Inline space="space.100" shouldWrap>
-    {keys.map((k) => (
-      <Link key={k} href={`/browse/${k}`}>{k}</Link>
-    ))}
-  </Inline>
 );
 
 const App = () => {
@@ -62,10 +70,10 @@ const App = () => {
       ) : (
         <Stack space="space.200">
           <Inline space="space.200" shouldWrap>
-            <Tile label="Caught" value={data.caught} />
-            <Tile label="Prevented" value={data.prevented} />
-            <Tile label="Dismissed" value={data.dismissed} />
-            <Tile label="Re-bounced" value={data.rebounced} />
+            <Tile label="Caught" value={data.caught} keys={data.keys.caught} />
+            <Tile label="Prevented" value={data.prevented} keys={data.keys.prevented} />
+            <Tile label="Dismissed" value={data.dismissed} keys={data.keys.dismissed} />
+            <Tile label="Re-bounced" value={data.rebounced} keys={data.keys.rebounced} />
           </Inline>
           {data.worstPair ? (
             <Stack space="space.050">
