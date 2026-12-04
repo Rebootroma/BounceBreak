@@ -10,6 +10,7 @@ const icpt = (issueKey: string, extra: Partial<Intercept> = {}): Intercept => ({
 });
 const deps = (intercepts: Intercept[]): PageDeps => ({
   store: { listIntercepts: async () => intercepts, listAllHops: async () => [] },
+  probeUser: async () => {},
   seed: async () => ({ created: 1, reused: 2, warnings: [] }),
   now: () => now,
 });
@@ -34,4 +35,9 @@ test("getDashboard uses last 30 days", async () => {
 
 test("seedProject delegates to seed", async () => {
   assert.deepEqual(await seedProject("HELP", deps([])), { created: 1, reused: 2, warnings: [] });
+});
+
+test("seedProject rejects with the auth error from the probe", async () => {
+  const d = { ...deps([]), probeUser: async () => { throw new Error("Authentication Required"); } };
+  await assert.rejects(seedProject("HELP", d), /Authentication Required/);
 });

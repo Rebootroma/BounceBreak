@@ -30,6 +30,12 @@ export type SeedJira = {
 
 export type SeedResult = { created: number; reused: number; warnings: string[] };
 
+/** Forge asUser() without consent throws this; it must reach the runtime so the user is prompted. */
+export const isAuthError = (e: unknown): boolean => {
+  const x = e as { message?: unknown; name?: unknown; code?: unknown } | null;
+  return /authentication required/i.test(String(x?.message ?? "")) || [x?.name, x?.code].some((v) => /NEEDS_AUTHENTICATION/i.test(String(v ?? "")));
+};
+
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export type RawTransition = { id: string; name?: string; to?: { name?: string; statusCategory?: { key?: string } } };
@@ -96,6 +102,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
       await jira.createRequestType(sd, name);
       created++;
     } catch (e) {
+      if (isAuthError(e)) throw e;
       refused ??= `${name}: ${msgOf(e).slice(0, 200)}`;
     }
   }
@@ -113,6 +120,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
       created++;
       return key;
     } catch (e) {
+      if (isAuthError(e)) throw e;
       warnings.push(`Could not create "${t.summary}" — ${msgOf(e)}`);
       return null;
     }
@@ -121,6 +129,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
     try {
       await fn();
     } catch (e) {
+      if (isAuthError(e)) throw e;
       warnings.push(`${what} failed for ${key} — ${msgOf(e)}`);
     }
   };
@@ -140,6 +149,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
       try {
         if (!(await jira.resolveIssue(key))) warnings.push(`Could not resolve ${key} — no done transition`);
       } catch (e) {
+        if (isAuthError(e)) throw e;
         warnings.push(`Could not resolve ${key} — ${msgOf(e)}`);
       }
     }

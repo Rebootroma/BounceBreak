@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runSeed, requestTypeResolver, pickResolveTransition, SEED_LABEL, type SeedJira } from "./run";
+import { runSeed, requestTypeResolver, isAuthError, pickResolveTransition, SEED_LABEL, type SeedJira } from "./run";
 import type { Config } from "../store/records";
 import type { Team } from "../types";
 import { seedPlan } from "./plan";
@@ -193,4 +193,11 @@ test("pickResolveTransition prefers resolve over cancel", () => {
   assert.equal(pickResolveTransition(ts)?.id, "2");
   assert.equal(pickResolveTransition([ts[0], ts[2]])?.id, "1"); // last resort
   assert.equal(pickResolveTransition([ts[2]]), undefined);
+});
+
+test("auth errors from a step reject instead of becoming warnings", async () => {
+  const { jira } = fake({ addLabel: async () => { throw new Error("Authentication Required"); } });
+  await assert.rejects(runSeed("D", jira), /Authentication Required/);
+  assert.equal(isAuthError({ code: "NEEDS_AUTHENTICATION" }), true);
+  assert.equal(isAuthError(new Error("boom")), false);
 });

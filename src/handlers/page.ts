@@ -4,6 +4,8 @@ import type { SeedResult } from "../seed/run";
 
 export type PageDeps = {
   store: { listIntercepts(): Promise<Intercept[]>; listAllHops(): Promise<Hop[]> };
+  /** asUser() probe; any throw (e.g. Forge "Authentication Required") must escape so Forge prompts for consent. */
+  probeUser: () => Promise<void>;
   seed: (projectKey: string) => Promise<SeedResult>;
   now: () => Date;
 };
@@ -21,7 +23,8 @@ export async function getDashboard(deps: PageDeps): Promise<Dashboard> {
   return { ...stats, llmOk: decided[0]?.briefKind !== "verbatim" };
 }
 
-export function seedProject(projectKey: string, deps: PageDeps): Promise<SeedResult> {
+export async function seedProject(projectKey: string, deps: PageDeps): Promise<SeedResult> {
+  await deps.probeUser(); // before the admin check, outside any try/catch
   return deps.seed(projectKey);
 }
 
@@ -34,6 +37,7 @@ export const pageHandler = async (req: any, ctx: any) => {
   ]);
   const deps: PageDeps = {
     store: createStore(kvsAdapter()),
+    probeUser: async () => (await import("../jira/service")).probeUser(),
     seed: async (key) => runSeed(key, { ...(await realSeedJira()), deadlineMs: 20000 }),
     now: () => new Date(),
   };
