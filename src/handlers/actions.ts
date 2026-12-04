@@ -27,8 +27,8 @@ async function load(days: number, deps: ActionDeps) {
   const [all, allHops] = await Promise.all([deps.store.listIntercepts(), deps.store.listAllHops()]);
   const inR = (iso: string) => Date.parse(iso) >= from.getTime() && Date.parse(iso) <= to.getTime();
   const intercepts = all.filter((i) => inR(i.createdAt)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const hops = allHops.filter((h) => inR(h.at));
-  return { intercepts, hops, allHops, stats: computeStats(all, allHops, { from, to }) };
+  // Chains and idle minutes use every hop of a ticket; the range only picks intercepts and feeds stats.
+  return { intercepts, hops: allHops, stats: computeStats(all, allHops, { from, to }) };
 }
 
 const hopsFor = (hops: Hop[], key: string) => hops.filter((h) => h.issueKey === key).sort((a, b) => a.at.localeCompare(b.at));
@@ -104,23 +104,29 @@ export async function createExceptionBrief(
   const { intercepts, hops, stats } = await load(days, deps);
   const md = exceptionBriefMarkdown(stats, intercepts, hops, days);
 
+  let prefix = "";
   if (spaceKey) {
+    let spaceId: string | null = null;
     try {
-      const spaceId = await deps.jira.findSpaceId(spaceKey);
-      if (spaceId) {
-        const title = `BounceBreak SLA exception brief — ${deps.now().toISOString().slice(0, 10)}`;
+      spaceId = await deps.jira.findSpaceId(spaceKey);
+    } catch {
+      spaceId = null;
+    }
+    if (spaceId) {
+      const title = `BounceBreak SLA exception brief — ${deps.now().toISOString().slice(0, 10)}`;
+      try {
         const url = await deps.jira.createConfluencePage(spaceId, title, markdownToStorage(md));
         return `Created Confluence page: ${url}`;
+      } catch (e) {
+        if (!issueKey) return `Could not create the Confluence page (${e instanceof Error ? e.message : String(e)}).`;
+        prefix = "Confluence page not created; ";
       }
-    } catch {
-      // fall through to the comment fallback
-    }
-    if (!issueKey) {
+    } else if (!issueKey) {
       return `Confluence space ${spaceKey} not found. Give an issue key to post the brief as a comment instead.`;
     }
   }
   await deps.jira.postInternalComment(issueKey, markdownToAdf(md));
-  return `Posted brief as internal comment on ${issueKey}.`;
+  return `${prefix}Posted brief as internal comment on ${issueKey}.`;
 }
 
 // Forge wiring: lazy imports so Node tests never load @forge/*. Rovo passes inputs as top-level payload properties.

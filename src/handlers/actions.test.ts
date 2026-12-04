@@ -88,3 +88,29 @@ test("createExceptionBrief: invalid issue key", async () => {
 test("markdownToStorage escapes and structures", () => {
   assert.equal(markdownToStorage("## A & B\n- x <y>\n- z\n\ntext"), "<h2>A &amp; B</h2><ul><li>x &lt;y&gt;</li><li>z</li></ul><p>text</p>");
 });
+
+test("createExceptionBrief: page create throws, no issue key", async () => {
+  const { d } = deps(data, hops, { createConfluencePage: async () => { throw new Error("create confluence page failed (400): duplicate title"); } });
+  assert.equal(
+    await createExceptionBrief({ spaceKey: "OPS" }, d),
+    "Could not create the Confluence page (create confluence page failed (400): duplicate title).",
+  );
+});
+
+test("createExceptionBrief: page create throws, issue key gives prefixed comment", async () => {
+  const { d, calls } = deps(data, hops, { createConfluencePage: async () => { throw new Error("x"); } });
+  assert.equal(
+    await createExceptionBrief({ spaceKey: "OPS", issueKey: "HD-1" }, d),
+    "Confluence page not created; Posted brief as internal comment on HD-1.",
+  );
+  assert.deepEqual(calls, ["comment:HD-1"]);
+});
+
+test("listBounces uses full chain when first hop is outside the window", async () => {
+  const ints = [mk("HD-3", "2026-12-02T00:00:00Z")];
+  const hs = [
+    hop("1", "HD-3", "Network", "Desktop", "2026-11-01T00:00:00Z"),
+    hop("2", "HD-3", "Desktop", "Network", "2026-12-02T00:00:00Z"),
+  ];
+  assert.equal(await listBounces({}, deps(ints, hs).d), "HD-3: Network → Desktop → Network — open");
+});
