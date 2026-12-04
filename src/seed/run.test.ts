@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runSeed, mapRequestTypes, isAuthError, pickResolveTransition, SEED_LABEL, type SeedJira } from "./run";
+import { runSeed, mapRequestTypes, seedableRequestType, isAuthError, pickResolveTransition, SEED_LABEL, type SeedJira } from "./run";
 import type { Config } from "../store/records";
 import type { Team } from "../types";
 import { seedPlan } from "./plan";
@@ -210,4 +210,11 @@ test("auth errors from a step reject instead of becoming warnings", async () => 
   await assert.rejects(runSeed("D", jira), /Authentication Required/);
   assert.equal(isAuthError({ code: "NEEDS_AUTHENTICATION" }), true);
   assert.equal(isAuthError(new Error("boom")), false);
+});
+
+test("seedableRequestType allows only summary and description as required", () => {
+  assert.equal(seedableRequestType(["summary"]), true);
+  assert.equal(seedableRequestType(["summary", "description"]), true);
+  assert.equal(seedableRequestType(["summary", "components"]), false);
+  assert.equal(seedableRequestType([]), true);
 });

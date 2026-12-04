@@ -1,7 +1,7 @@
 import api, { route } from "@forge/api";
 import { jsonOrThrow } from "./rest";
 import { hasProjectAdmin } from "../seed/admin";
-import { pickResolveTransition, type RawTransition } from "../seed/run";
+import { pickResolveTransition, seedableRequestType, type RawTransition } from "../seed/run";
 import { mapHistoryIssues, teamOf, type RawIssue } from "./history";
 import { createStore, kvsAdapter, type Config } from "../store/records";
 import type { HistoryTicket, Team } from "../types";
@@ -283,7 +283,22 @@ export async function getServiceDeskId(projectKey: string): Promise<string | nul
 export async function listRequestTypes(serviceDeskId: string): Promise<Array<{ id: string; name: string }>> {
   const res = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
   const data = (await jsonOrThrow(res, "list request types")) as { values?: Array<{ id: string; name: string }> };
-  return (data.values ?? []).map((r) => ({ id: String(r.id), name: r.name }));
+  const all = (data.values ?? []).map((r) => ({ id: String(r.id), name: r.name }));
+  // Only types whose required fields are all ones the seed fills; a failed field lookup excludes the type.
+  const checked = await Promise.all(
+    all.map(async (rt) => {
+      try {
+        const fr = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${rt.id}/field`);
+        if (!fr.ok) return null;
+        const fd = (await fr.json()) as { requestTypeFields?: Array<{ fieldId: string; required?: boolean }> };
+        const required = (fd.requestTypeFields ?? []).filter((f) => f.required).map((f) => f.fieldId);
+        return seedableRequestType(required) ? rt : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return checked.filter((rt): rt is { id: string; name: string } => rt !== null);
 }
 
 export async function findSeedIssue(projectKey: string, summary: string): Promise<string | null> {
