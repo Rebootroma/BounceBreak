@@ -43,11 +43,11 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps):
     return saved;
   }
 
-  const hops = await store.getHops(issueKey);
   const { proposal } = current;
-  const routedTo =
-    action.kind === "pick" ? action.team : (proposal.team ?? hops[hops.length - 1]?.to ?? null);
-  if (!routedTo) throw new Error("No team to route to");
+  if (action.kind === "pick" && !TEAMS.includes(action.team)) throw new Error("Unknown team");
+  if (action.kind === "accept" && !proposal.team) throw new Error("No team to route to");
+  const routedTo = action.kind === "pick" ? action.team : (proposal.team as Team);
+  const hops = await store.getHops(issueKey);
 
   const [ctx, comments, appId] = await Promise.all([
     jira.getIssueContext(issueKey),

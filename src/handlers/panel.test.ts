@@ -114,3 +114,21 @@ test("formatDuration", () => {
   assert.equal(formatDuration("2026-11-02T00:00:00Z", "2026-11-02T03:05:00Z"), "3 h 5 min");
   assert.equal(formatDuration("2026-11-02T00:00:00Z", "2026-11-04T12:00:00Z"), "2 d");
 });
+
+test("accept with null proposal team throws before any I/O", async () => {
+  const { deps, calls, store } = await setup();
+  const cur = (await store.getIntercept(KEY))!;
+  await store.saveIntercept({ ...cur, proposal: { ...cur.proposal, team: null } });
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps), /No team to route to/);
+  assert.equal(calls.set.length, 0);
+  assert.equal(calls.posted.length, 0);
+  assert.equal((await store.getIntercept(KEY))?.state, "open");
+});
+
+test("pick with unknown team throws before any I/O", async () => {
+  const { deps, calls, store } = await setup();
+  await assert.rejects(decide(KEY, { kind: "pick", team: "Bogus" }, deps), /Unknown team/);
+  assert.equal(calls.set.length, 0);
+  assert.equal(calls.posted.length, 0);
+  assert.equal((await store.getIntercept(KEY))?.state, "open");
+});
