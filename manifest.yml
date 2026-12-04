@@ -47,7 +47,7 @@ modules:
         - Cite issue keys for every number you state.
         - If an action reports no data, say "No data" plainly.
         - Never invent tickets or issue keys.
-        - Call create-exception-brief only after the user confirms where to post (a Confluence space key or an issue key).
+        - Call create-exception-brief only after the user confirms the issue key to post on.
       conversationStarters:
         - Which tickets bounced this week?
         - Which team pair bounces most?
@@ -95,22 +95,17 @@ modules:
       name: Create exception brief
       function: brief-fn
       actionVerb: CREATE
-      description: Writes the SLA exception brief to a Confluence space, or as an internal comment on an issue. Only call after the user confirms where to post.
+      description: Posts the SLA exception brief as an internal comment on an issue. Only call after the user confirms the issue key.
       inputs:
         days:
           title: Days
           type: integer
           required: false
           description: How many days back to cover. Default 30, maximum 365.
-        spaceKey:
-          title: Confluence space key
-          type: string
-          required: false
-          description: Confluence space key to create the page in.
         issueKey:
           title: Issue key
           type: string
-          required: false
+          required: true
           description: Issue key to post the brief on as an internal comment.
   function:
     - key: trigger-handler
@@ -149,8 +144,6 @@ app:
   compatibility:
     jira:
       required: true
-    confluence:
-      required: false
   rovo:
     tag: bounce
     description: Catches JSM tickets bouncing between teams and routes them with a

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { listBounces, teamPairStats, getIntercept, createExceptionBrief, markdownToStorage, type ActionDeps } from "./actions";
+import { listBounces, teamPairStats, getIntercept, createExceptionBrief, type ActionDeps } from "./actions";
 import type { Hop, Intercept } from "../types";
 
 const NOW = new Date("2026-12-04T00:00:00Z");
@@ -15,8 +15,6 @@ function deps(ints: Intercept[] = [], hops: Hop[] = [], over: Partial<ActionDeps
     now: () => NOW,
     jira: {
       postInternalComment: async (k) => { calls.push(`comment:${k}`); },
-      findSpaceId: async (k) => (k === "OPS" ? "42" : null),
-      createConfluencePage: async (id, title) => { calls.push(`page:${id}:${title}`); return "https://x.atlassian.net/wiki/p/1"; },
       ...over,
     },
   };
@@ -58,52 +56,19 @@ test("getIntercept validates key, handles missing, renders", async () => {
   assert.match(out, /Evidence: HD-9 \(Identity\)/);
 });
 
-test("createExceptionBrief: neither key", async () => {
-  assert.equal(await createExceptionBrief({}, deps().d), "Need a Confluence space key or an issue key to post the brief.");
+test("createExceptionBrief: missing issue key", async () => {
+  assert.equal(await createExceptionBrief({}, deps().d), "Need an issue key to post the brief.");
+  assert.equal(await createExceptionBrief({ issueKey: "  " }, deps().d), "Need an issue key to post the brief.");
 });
 
-test("createExceptionBrief: space resolves -> page", async () => {
+test("createExceptionBrief: posts internal comment", async () => {
   const { d, calls } = deps(data, hops);
-  assert.equal(await createExceptionBrief({ spaceKey: "OPS" }, d), "Created Confluence page: https://x.atlassian.net/wiki/p/1");
-  assert.deepEqual(calls, ["page:42:BounceBreak SLA exception brief — 2026-12-04"]);
-});
-
-test("createExceptionBrief: unknown space, no issue key", async () => {
-  assert.equal(
-    await createExceptionBrief({ spaceKey: "ZZZ" }, deps().d),
-    "Confluence space ZZZ not found. Give an issue key to post the brief as a comment instead.",
-  );
-});
-
-test("createExceptionBrief: space failure falls back to comment", async () => {
-  const { d, calls } = deps(data, hops, { findSpaceId: async () => { throw new Error("boom"); } });
-  assert.equal(await createExceptionBrief({ spaceKey: "OPS", issueKey: "HD-1" }, d), "Posted brief as internal comment on HD-1.");
+  assert.equal(await createExceptionBrief({ issueKey: "HD-1" }, d), "Posted brief as internal comment on HD-1.");
   assert.deepEqual(calls, ["comment:HD-1"]);
 });
 
 test("createExceptionBrief: invalid issue key", async () => {
   assert.equal(await createExceptionBrief({ issueKey: "x" }, deps().d), "Invalid issue key.");
-});
-
-test("markdownToStorage escapes and structures", () => {
-  assert.equal(markdownToStorage("## A & B\n- x <y>\n- z\n\ntext"), "<h2>A &amp; B</h2><ul><li>x &lt;y&gt;</li><li>z</li></ul><p>text</p>");
-});
-
-test("createExceptionBrief: page create throws, no issue key", async () => {
-  const { d } = deps(data, hops, { createConfluencePage: async () => { throw new Error("create confluence page failed (400): duplicate title"); } });
-  assert.equal(
-    await createExceptionBrief({ spaceKey: "OPS" }, d),
-    "Could not create the Confluence page (create confluence page failed (400): duplicate title).",
-  );
-});
-
-test("createExceptionBrief: page create throws, issue key gives prefixed comment", async () => {
-  const { d, calls } = deps(data, hops, { createConfluencePage: async () => { throw new Error("x"); } });
-  assert.equal(
-    await createExceptionBrief({ spaceKey: "OPS", issueKey: "HD-1" }, d),
-    "Confluence page not created; Posted brief as internal comment on HD-1.",
-  );
-  assert.deepEqual(calls, ["comment:HD-1"]);
 });
 
 test("listBounces uses full chain when first hop is outside the window", async () => {
