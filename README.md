@@ -14,6 +14,8 @@ You need:
 
 Install link: <to be added>
 
+Privacy: see [PRIVACY.md](PRIVACY.md). Support: [GitHub issues](https://github.com/Rebootroma/Forge/issues).
+
 There is no consent popup. The app acts as itself. The seed writes customer text as the app user. It never invites portal customers.
 
 ## Try it in 3 minutes
