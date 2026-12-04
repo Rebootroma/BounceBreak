@@ -1,5 +1,6 @@
 import api, { route } from "@forge/api";
 import { jsonOrThrow } from "./rest";
+import { pickResolveTransition, type RawTransition } from "../seed/run";
 import { mapHistoryIssues, teamOf, type RawIssue } from "./history";
 import { createStore, kvsAdapter, type Config } from "../store/records";
 import type { HistoryTicket, Team } from "../types";
@@ -281,16 +282,15 @@ export async function listRequestTypeNames(serviceDeskId: string): Promise<strin
 }
 
 export async function createRequestType(serviceDeskId: string, name: string): Promise<void> {
-  const groupsRes = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttypegroup`);
-  const groupId = ((await jsonOrThrow(groupsRes, "list request type groups")) as { values?: Array<{ id: string }> }).values?.[0]?.id;
   const tRes = await asUser().requestJira(route`/rest/api/3/project/${(await projectKeyFor(serviceDeskId)) ?? ""}`);
-  const issueTypeId = ((await jsonOrThrow(tRes, "get project")) as { issueTypes?: Array<{ id: string; subtask: boolean }> }).issueTypes?.find(
-    (t) => !t.subtask,
-  )?.id;
+  const types = ((await jsonOrThrow(tRes, "get project")) as { issueTypes?: Array<{ id: string; name: string; subtask: boolean }> }).issueTypes ?? [];
+  const usable = types.filter((t) => !t.subtask);
+  const issueTypeId = (usable.find((t) => /service request/i.test(t.name) && !/approval/i.test(t.name)) ?? usable[0])?.id;
+  // Live-verified: groupIds makes the API reject the payload; the endpoint needs the experimental opt-in header.
   const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype`, {
     method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ name, description: name, issueTypeId, groupIds: groupId ? [groupId] : [] }),
+    headers: { ...JSON_HEADERS, "X-ExperimentalApi": "opt-in" },
+    body: JSON.stringify({ name, description: name, issueTypeId }),
   });
   await jsonOrThrow(res, "create request type");
 }
@@ -363,9 +363,9 @@ export async function addSeedLabel(issueKey: string): Promise<void> {
 export async function resolveSeedIssue(issueKey: string): Promise<boolean> {
   const tRes = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`);
   const { transitions } = (await jsonOrThrow(tRes, "get transitions")) as {
-    transitions?: Array<{ id: string; to?: { statusCategory?: { key?: string } } }>;
+    transitions?: RawTransition[];
   };
-  const done = transitions?.find((t) => t.to?.statusCategory?.key === "done");
+  const done = pickResolveTransition(transitions);
   if (!done) return false;
   const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
     method: "POST",
