@@ -1,35 +1,13 @@
-export type CitationKind = "issue" | "page" | "pr" | "incident";
-
-export type Citation = {
-  kind: CitationKind;
-  label: string;
-  url?: string;
-  key?: string;
+export type Team = string;
+export type Hop = { id: string; issueKey: string; from: Team; to: Team; actorAccountId: string | null; at: string };
+export type InterceptState = "open" | "prevented" | "prevented-manual" | "dismissed";
+export type Evidence = { issueKey: string; team: Team; resolvedAt: string };
+export type Proposal = { team: Team | null; keep: boolean; why: string; evidence: Evidence[] };
+export type Intercept = {
+  issueKey: string; state: InterceptState; proposal: Proposal; createdAt: string;
+  decidedAt?: string; routedTo?: Team; briefKind?: "ai" | "verbatim"; rebounces: number;
 };
-
-export type IssueSnapshot = {
-  key: string;
-  id: string;
-  summary: string;
-  status: string;
-  statusCategory: string;
-  issueType: string;
-  projectKey: string;
-  projectId: string;
-  webUrl?: string;
-  updated?: string;
-  created?: string;
-};
-
-export type RaiseBlockerInput = {
-  issueKey: string;
-  summary: string;
-  citations: Citation[] | string;
-};
-
-export type RaiseBlockerResult = {
-  ok: boolean;
-  commentId?: string;
-  labelAdded?: boolean;
-  error?: string;
-};
+export type HistoryTicket = { issueKey: string; requestType: string | null; issueType: string; finalTeam: Team; resolvedAt: string };
+export type CustomerText = { id: string; at: string; text: string; source: "description" | "comment" };
+export type Fact = { text: string; sourceId: string; at: string };
+export const TEAMS: readonly Team[] = ["Network", "Desktop", "Identity", "Access"];
