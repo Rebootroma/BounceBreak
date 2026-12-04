@@ -12,7 +12,11 @@ export function proposeOwner(input: {
 }): Proposal {
   const { history, requestType, issueType, hops, currentTeam, now } = input;
   let candidates = requestType === null ? [] : history.filter((h) => h.requestType === requestType);
-  if (candidates.length === 0) candidates = history.filter((h) => h.issueType === issueType);
+  let label = requestType ?? issueType;
+  if (candidates.length === 0) {
+    candidates = history.filter((h) => h.issueType === issueType);
+    label = issueType;
+  }
   if (candidates.length === 0) return { team: null, keep: false, why: "No history — pick manually", evidence: [] };
 
   const scores = new Map<Team, number>();
@@ -39,7 +43,7 @@ export function proposeOwner(input: {
   return {
     team: picked,
     keep: picked === currentTeam,
-    why: `${picked} resolved ${n} of last ${m} "${requestType ?? issueType}"`,
+    why: `${picked} resolved ${n} of last ${m} "${label}"`,
     evidence,
   };
 }

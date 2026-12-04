@@ -40,10 +40,25 @@ test("current team favoured -> keep", () => {
 });
 
 test("falls back to issue type", () => {
-  const history = [t(1, "Access", 1, "Other", "Task"), t(2, "Access", 2, null, "Task")];
-  const p = proposeOwner({ ...base, history });
-  assert.equal(p.team, "Access");
-  assert.equal(p.why, 'Access resolved 2 of last 2 "VPN access"');
+  const history = [t(1, "Identity", 1, "Other", "Service Request"), t(2, "Identity", 2, null, "Service Request"), t(3, "Access", 3, null, "Service Request"), t(4, "Network", 1, "Other", "Bug")];
+  const p = proposeOwner({ ...base, issueType: "Service Request", history });
+  assert.equal(p.team, "Identity");
+  assert.equal(p.why, 'Identity resolved 2 of last 3 "Service Request"');
+});
+
+test("null requestType goes straight to issue type", () => {
+  const history = [t(1, "Access", 1, "VPN access", "Task"), t(2, "Access", 2, null, "Task"), t(3, "Network", 1, null, "Bug")];
+  const p = proposeOwner({ ...base, requestType: null, history });
+  assert.equal(p.why, 'Access resolved 2 of last 2 "Task"');
+});
+
+test("all candidate teams left -> still picks top team", () => {
+  const history = [t(1, "Network", 1), t(2, "Network", 2), t(3, "Access", 3)];
+  const hops: Hop[] = [
+    { id: "a", issueKey: "H-9", from: "Network", to: "Access", actorAccountId: null, at: day(0) },
+    { id: "b", issueKey: "H-9", from: "Access", to: "Desktop", actorAccountId: null, at: day(0) },
+  ];
+  assert.equal(proposeOwner({ ...base, history, hops }).team, "Network");
 });
 
 test("empty history", () => {
