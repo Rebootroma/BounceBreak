@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasProjectAdmin } from "./admin";
+import { hasProjectAdmin, hasProjectPermissions } from "./admin";
 
 const resp = (permission: string, projects: number[]) => ({ projectPermissions: [{ permission, projects }] });
 
@@ -19,5 +19,23 @@ test("hasProjectAdmin: other permission name", () => {
 test("hasProjectAdmin: malformed or empty", () => {
   for (const bad of [null, undefined, "x", 3, {}, { projectPermissions: {} }, { projectPermissions: [null, {}, { permission: "ADMINISTER_PROJECTS" }] }]) {
     assert.equal(hasProjectAdmin(bad, 11), false);
+  }
+});
+
+const multi = (grants: Record<string, number[]>) => ({
+  projectPermissions: Object.entries(grants).map(([permission, projects]) => ({ permission, projects })),
+});
+
+test("hasProjectPermissions: every required permission must be granted", () => {
+  const need = ["EDIT_ISSUES", "ADD_COMMENTS"];
+  assert.equal(hasProjectPermissions(multi({ EDIT_ISSUES: [5], ADD_COMMENTS: [5] }), 5, need), true);
+  assert.equal(hasProjectPermissions(multi({ EDIT_ISSUES: [5] }), 5, need), false);
+  assert.equal(hasProjectPermissions(multi({ EDIT_ISSUES: [5], ADD_COMMENTS: [6] }), 5, need), false);
+  assert.equal(hasProjectPermissions(multi({ EDIT_ISSUES: [5], ADD_COMMENTS: [5] }), 5, []), false);
+});
+
+test("hasProjectPermissions: malformed fails closed", () => {
+  for (const bad of [null, undefined, "x", {}, { projectPermissions: [null, { permission: "EDIT_ISSUES" }] }]) {
+    assert.equal(hasProjectPermissions(bad, 5, ["EDIT_ISSUES"]), false);
   }
 });

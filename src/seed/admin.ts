@@ -1,9 +1,19 @@
-/** True when a /permissions/check response grants ADMINISTER_PROJECTS on projectId. Anything malformed is false. */
-export function hasProjectAdmin(response: unknown, projectId: number): boolean {
+/**
+ * True when a /permissions/check response grants every permission in `required` on projectId.
+ * Anything malformed, or an empty `required`, is false (fail closed).
+ */
+export function hasProjectPermissions(response: unknown, projectId: number, required: readonly string[]): boolean {
+  if (required.length === 0) return false;
   const pps = (response as { projectPermissions?: unknown } | null)?.projectPermissions;
   if (!Array.isArray(pps)) return false;
-  return pps.some((pp) => {
+  const granted = new Set<string>();
+  for (const pp of pps) {
     const x = pp as { permission?: unknown; projects?: unknown } | null;
-    return x?.permission === "ADMINISTER_PROJECTS" && Array.isArray(x.projects) && x.projects.includes(projectId);
-  });
+    if (typeof x?.permission === "string" && Array.isArray(x.projects) && x.projects.includes(projectId)) granted.add(x.permission);
+  }
+  return required.every((p) => granted.has(p));
 }
+
+/** True when a /permissions/check response grants ADMINISTER_PROJECTS on projectId. Anything malformed is false. */
+export const hasProjectAdmin = (response: unknown, projectId: number): boolean =>
+  hasProjectPermissions(response, projectId, ["ADMINISTER_PROJECTS"]);

@@ -15,6 +15,7 @@ function deps(ints: Intercept[] = [], hops: Hop[] = [], over: Partial<ActionDeps
     now: () => NOW,
     jira: {
       postInternalComment: async (k) => { calls.push(`comment:${k}`); },
+      hasIssuePermissions: async (k, a, p) => { calls.push(`perm:${k}:${a}:${p.join("+")}`); return true; },
       ...over,
     },
   };
@@ -57,18 +58,18 @@ test("getIntercept validates key, handles missing, renders", async () => {
 });
 
 test("createExceptionBrief: missing issue key", async () => {
-  assert.equal(await createExceptionBrief({}, deps().d), "Need an issue key to post the brief.");
-  assert.equal(await createExceptionBrief({ issueKey: "  " }, deps().d), "Need an issue key to post the brief.");
+  assert.equal(await createExceptionBrief({}, deps().d, "u1"), "Need an issue key to post the brief.");
+  assert.equal(await createExceptionBrief({ issueKey: "  " }, deps().d, "u1"), "Need an issue key to post the brief.");
 });
 
 test("createExceptionBrief: posts internal comment", async () => {
   const { d, calls } = deps(data, hops);
-  assert.equal(await createExceptionBrief({ issueKey: "HD-1" }, d), "Posted brief as internal comment on HD-1.");
-  assert.deepEqual(calls, ["comment:HD-1"]);
+  assert.equal(await createExceptionBrief({ issueKey: "HD-1" }, d, "u1"), "Posted brief as internal comment on HD-1.");
+  assert.deepEqual(calls, ["perm:HD-1:u1:BROWSE_PROJECTS+ADD_COMMENTS", "comment:HD-1"]);
 });
 
 test("createExceptionBrief: invalid issue key", async () => {
-  assert.equal(await createExceptionBrief({ issueKey: "x" }, deps().d), "Invalid issue key.");
+  assert.equal(await createExceptionBrief({ issueKey: "x" }, deps().d, "u1"), "Invalid issue key.");
 });
 
 test("listBounces uses full chain when first hop is outside the window", async () => {
@@ -78,4 +79,31 @@ test("listBounces uses full chain when first hop is outside the window", async (
     hop("2", "HD-3", "Desktop", "Network", "2026-12-02T00:00:00Z"),
   ];
   assert.equal(await listBounces({}, deps(ints, hs).d), "HD-3: Network → Desktop → Network — open");
+});
+
+test("createExceptionBrief: refuses without accountId or permission, posts nothing", async () => {
+  const msg = "You don't have permission to comment on HD-1.";
+  const a = deps(data, hops);
+  assert.equal(await createExceptionBrief({ issueKey: "HD-1" }, a.d, undefined), msg);
+  assert.deepEqual(a.calls, []);
+  const b = deps(data, hops, { hasIssuePermissions: async () => false });
+  assert.equal(await createExceptionBrief({ issueKey: "HD-1" }, b.d, "u1"), msg);
+  assert.deepEqual(b.calls, []);
+  const c = deps(data, hops, { hasIssuePermissions: async () => { throw new Error("boom"); } });
+  assert.equal(await createExceptionBrief({ issueKey: "HD-1" }, c.d, "u1"), msg);
+});
+
+test("createExceptionBrief: post failure returns the reason", async () => {
+  const { d } = deps(data, hops, { postInternalComment: async () => { throw new Error("post internal comment failed (404): nope"); } });
+  assert.equal(
+    await createExceptionBrief({ issueKey: "HD-1" }, d, "u1"),
+    "Could not post the brief to HD-1: post internal comment failed (404): nope",
+  );
+});
+
+test("createExceptionBrief: posted brief carries its date window", async () => {
+  let body = "";
+  const { d } = deps(data, hops, { postInternalComment: async (_k, adf) => { body = JSON.stringify(adf); } });
+  await createExceptionBrief({ issueKey: "HD-1", days: 30 }, d, "u1");
+  assert.match(body, /Window: 2026-11-04 to 2026-12-04 UTC \(last 30 days\)/);
 });

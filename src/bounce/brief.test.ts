@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { customerInput, parseFacts, verbatimFacts, briefAdf } from "./brief";
+import { customerInput, parseFacts, verbatimFacts, briefAdf, formatTime, needsFieldWrite, routingLine } from "./brief";
 import { extractFacts } from "./llm";
 import type { CustomerText, Hop } from "../types";
 
@@ -93,20 +93,20 @@ const flat = (n: unknown): string[] => {
 
 test("briefAdf verbatim", () => {
   const facts = [{ text: "VPN fails", sourceId: "description", at: "2026-12-01T09:05:00.000Z" }];
-  const lines = flat(briefAdf({ hops, routedTo: "Network", facts, kind: "verbatim", proposalWhy: "4 of 5 similar" }));
+  const lines = flat(briefAdf({ hops, routedTo: "Network", facts, kind: "verbatim", routing: "Routed to Network — 4 of 5 similar" }));
   assert.ok(lines.includes("BounceBreak handoff brief"));
   assert.ok(lines.includes("Network → Desktop → Network"));
   assert.ok(lines.includes("Routed to Network — 4 of 5 similar"));
   assert.ok(lines.includes("Customer said (verbatim)"));
-  assert.ok(lines.includes("VPN fails (description 09:05)"));
+  assert.ok(lines.includes("VPN fails (description 09:05 UTC)"));
 });
 
 test("briefAdf ai", () => {
   const facts = [{ text: "Windows 11", sourceId: "c1", at: "2026-12-01T10:00:00.000Z" }];
-  const lines = flat(briefAdf({ hops, routedTo: "Network", facts, kind: "ai", proposalWhy: "w" }));
+  const lines = flat(briefAdf({ hops, routedTo: "Network", facts, kind: "ai", routing: "Routed to Network — w" }));
   assert.ok(lines.includes("Customer already answered (don't re-ask)"));
   assert.ok(lines.includes("AI-extracted"));
-  assert.ok(lines.includes("Windows 11 (comment 10:00)"));
+  assert.ok(lines.includes("Windows 11 (comment 10:00 UTC)"));
 });
 
 test("parseFacts keeps paraphrase, drops unrelated text for real sourceId", () => {
@@ -122,4 +122,41 @@ test("extractFacts handles array-form content", async () => {
   const chat = (async () => ({ choices: [{ message: { content: [{ type: "text", text: '[{"text":"Windows 11","sourceId":"c1"}]' }] } }] })) as never;
   const r = await extractFacts(input, { chat, timeoutMs: 1000 });
   assert.equal(r.kind, "ai");
+});
+
+test("formatTime labels UTC and shows raw value for bad dates", () => {
+  assert.equal(formatTime("2026-12-01T09:05:00.000Z"), "09:05 UTC");
+  assert.equal(formatTime("not a date"), "not a date");
+  assert.equal(formatTime(""), "unknown time");
+});
+
+test("briefAdf does not throw on a bad date", () => {
+  const facts = [{ text: "x", sourceId: "c1", at: "" }];
+  const lines = flat(briefAdf({ hops, routedTo: "Network", facts, kind: "ai", routing: "r" }));
+  assert.ok(lines.includes("x (comment unknown time)"));
+});
+
+test("needsFieldWrite compares against the live team", () => {
+  assert.equal(needsFieldWrite(null, "Desktop"), true);
+  assert.equal(needsFieldWrite("Network", "Desktop"), true);
+  assert.equal(needsFieldWrite("Desktop", "Desktop"), false);
+});
+
+test("routingLine: accept routes or keeps by live team", () => {
+  const proposal = { team: "Desktop" as const, why: "4 of 5" };
+  assert.equal(routingLine({ routedTo: "Desktop", how: "accept", currentTeam: "Network", proposal }), "Routed to Desktop — 4 of 5");
+  assert.equal(routingLine({ routedTo: "Desktop", how: "accept", currentTeam: "Desktop", proposal }), "Kept with Desktop — 4 of 5");
+});
+
+test("routingLine: pick never prints the proposal reason as its own", () => {
+  const proposal = { team: "Identity" as const, why: "resolved 4 of 5" };
+  assert.equal(
+    routingLine({ routedTo: "Desktop", how: "pick", currentTeam: "Network", proposal }),
+    "Routed to Desktop — picked by agent (proposal was Identity: resolved 4 of 5)",
+  );
+  assert.equal(
+    routingLine({ routedTo: "Desktop", how: "pick", currentTeam: "Network", proposal: { team: null, why: "No history — pick manually" } }),
+    "Routed to Desktop — picked by agent",
+  );
+  assert.equal(routingLine({ routedTo: "Identity", how: "pick", currentTeam: "Network", proposal }), "Routed to Identity — resolved 4 of 5");
 });

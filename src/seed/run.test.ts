@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runSeed, mapRequestTypes, seedableRequestType, isAuthError, pickResolveTransition, SEED_LABEL, type SeedJira } from "./run";
+import { runSeed, mapRequestTypes, seedableRequestType, isAuthError, pickResolveTransition, pickProgressTransition, SEED_LABEL, type SeedJira } from "./run";
 import type { Config } from "../store/records";
 import type { Team } from "../types";
 import { seedPlan } from "./plan";
@@ -201,7 +201,7 @@ test("pickResolveTransition prefers resolve over cancel", () => {
     { id: "3", name: "Start", to: { name: "In progress", statusCategory: { key: "indeterminate" } } },
   ];
   assert.equal(pickResolveTransition(ts)?.id, "2");
-  assert.equal(pickResolveTransition([ts[0], ts[2]])?.id, "1"); // last resort
+  assert.equal(pickResolveTransition([ts[0], ts[2]]), undefined); // cancel-only: never picked
   assert.equal(pickResolveTransition([ts[2]]), undefined);
 });
 
@@ -217,4 +217,29 @@ test("seedableRequestType allows only summary and description as required", () =
   assert.equal(seedableRequestType(["summary", "description"]), true);
   assert.equal(seedableRequestType(["summary", "components"]), false);
   assert.equal(seedableRequestType([]), true);
+});
+
+test("pickResolveTransition never picks decline/reject/won't-do", () => {
+  const done = { statusCategory: { key: "done" } };
+  const ts = [
+    { id: "1", name: "Decline", to: { name: "Declined", ...done } },
+    { id: "2", name: "Reject", to: { name: "Rejected", ...done } },
+    { id: "3", name: "Won't do", to: { name: "Won't Do", ...done } },
+  ];
+  assert.equal(pickResolveTransition(ts), undefined);
+});
+
+test("pickProgressTransition takes a non-done, non-cancel step", () => {
+  const done = { statusCategory: { key: "done" } };
+  const prog = { statusCategory: { key: "indeterminate" } };
+  const ts = [
+    { id: "1", name: "Cancel", to: { name: "Canceled", ...done } },
+    { id: "2", name: "Resolve", to: { name: "Resolved", ...done } },
+    { id: "3", name: "Escalate", to: { name: "Escalated", ...prog } },
+    { id: "4", name: "Start progress", to: { name: "In progress", ...prog } },
+  ];
+  assert.equal(pickProgressTransition(ts)?.id, "4");
+  assert.equal(pickProgressTransition([ts[0], ts[1], ts[2]])?.id, "3");
+  assert.equal(pickProgressTransition([ts[0], ts[1]]), undefined);
+  assert.equal(pickProgressTransition(undefined), undefined);
 });

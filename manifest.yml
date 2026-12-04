@@ -162,4 +162,3 @@ permissions:
     - storage:app
     - read:servicedesk-request
     - write:servicedesk-request
-    - manage:servicedesk-customer

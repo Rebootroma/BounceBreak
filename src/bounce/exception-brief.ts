@@ -27,8 +27,16 @@ export function worstPairLine(stats: Stats): string {
 
 export const EXCEPTION_BRIEF_HEADER = "BounceBreak SLA exception brief";
 
+export type BriefWindow = { days: number; from: Date; to: Date };
+
+const utcDate = (d: Date) => d.toISOString().slice(0, 10);
+
+export function windowLine(w: BriefWindow): string {
+  return `Window: ${utcDate(w.from)} to ${utcDate(w.to)} UTC (last ${w.days} days)`;
+}
+
 export function exceptionBriefMarkdown(
-  stats: Stats, intercepts: Intercept[], hops: Hop[], _days: number,
+  stats: Stats, intercepts: Intercept[], hops: Hop[], win: BriefWindow,
 ): string {
   const chains = intercepts.map((i) => {
     const h = hops.filter((x) => x.issueKey === i.issueKey).sort((a, b) => a.at.localeCompare(b.at));
@@ -39,6 +47,7 @@ export function exceptionBriefMarkdown(
   const keysIn = (f: (i: Intercept) => boolean) => intercepts.filter(f).map((i) => i.issueKey);
   return [
     `## ${EXCEPTION_BRIEF_HEADER}`,
+    windowLine(win),
     "## Summary",
     ...summaryLines(stats, intercepts),
     "",
