@@ -1,7 +1,7 @@
 import api, { route } from "@forge/api";
 import { jsonOrThrow } from "./rest.ts";
-import { normalizeTeam } from "../bounce/hops.ts";
-import { createStore, kvsAdapter } from "../store/records.ts";
+import { mapHistoryIssues, teamOf, type RawIssue } from "./history.ts";
+import { createStore, kvsAdapter, type Config } from "../store/records.ts";
 import type { HistoryTicket, Team } from "../types.ts";
 
 type IssueContext = {
@@ -21,14 +21,6 @@ async function fieldInfo(): Promise<{ id: string; mode: "forge" | "select" } | n
   const cfg = await store.getConfig();
   return cfg.fieldId ? { id: cfg.fieldId, mode: cfg.fieldMode ?? "forge" } : null;
 }
-
-const teamOf = (v: unknown): Team | null => {
-  if (typeof v === "string") return normalizeTeam(v);
-  if (v && typeof v === "object" && typeof (v as { value?: unknown }).value === "string") {
-    return normalizeTeam((v as { value: string }).value);
-  }
-  return null;
-};
 
 const adfText = (node: unknown): string => {
   if (!node || typeof node !== "object") return "";
@@ -59,33 +51,33 @@ export async function getIssueContext(issueKey: string): Promise<IssueContext> {
   };
 }
 
+type RtConfig = Config & { requestTypeFieldId?: string };
+
+async function findRequestTypeFieldId(): Promise<string | null> {
+  const store = createStore(kvsAdapter());
+  const cached = ((await store.getConfig()) as RtConfig).requestTypeFieldId;
+  if (cached) return cached;
+  const res = await asApp().requestJira(route`/rest/api/3/field`);
+  const fields = (await jsonOrThrow(res, "list fields")) as Array<{ id: string; schema?: { custom?: string } }>;
+  const match = fields.find((f) => f.schema?.custom?.endsWith("sd-customer-request"));
+  if (!match) return null;
+  await store.setConfig({ requestTypeFieldId: match.id } as RtConfig);
+  return match.id;
+}
+
 export async function searchHistory(projectKey: string, fieldId: string): Promise<HistoryTicket[]> {
+  const rtId = await findRequestTypeFieldId();
   const res = await asApp().requestJira(route`/rest/api/3/search/jql`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
       jql: `project = "${projectKey}" AND resolution IS NOT EMPTY AND "${fieldId}" IS NOT EMPTY ORDER BY resolutiondate DESC`,
       maxResults: 50,
-      fields: ["issuetype", "resolutiondate", fieldId],
+      fields: ["issuetype", "resolutiondate", fieldId, ...(rtId ? [rtId] : [])],
     }),
   });
-  const data = (await jsonOrThrow(res, "search history")) as { issues?: Array<{ key: string; fields: Record<string, any> }> };
-  const out: HistoryTicket[] = [];
-  for (const i of data.issues ?? []) {
-    const finalTeam = teamOf(i.fields[fieldId]);
-    if (!finalTeam || !i.fields.resolutiondate) continue;
-    const rtField = Object.values(i.fields).find((v) => v && typeof v === "object" && typeof (v as any).requestType?.name === "string") as
-      | { requestType: { name: string } }
-      | undefined;
-    out.push({
-      issueKey: i.key,
-      requestType: rtField?.requestType.name ?? null,
-      issueType: i.fields.issuetype?.name ?? "",
-      finalTeam,
-      resolvedAt: i.fields.resolutiondate,
-    });
-  }
-  return out;
+  const data = (await jsonOrThrow(res, "search history")) as { issues?: RawIssue[] };
+  return mapHistoryIssues(data.issues ?? [], fieldId, rtId);
 }
 
 export async function findOwningTeamFieldId(mode: "forge" | "select" = "forge"): Promise<string | null> {

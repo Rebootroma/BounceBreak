@@ -88,3 +88,12 @@ test("resolved issue at hop 2 creates no intercept", async () => {
   assert.equal(await handleIssueUpdated(e2, deps), "hop");
   assert.equal(await store.getIntercept("JSM-1"), undefined);
 });
+
+test("retry after Jira failure at hop 2 still creates the intercept", async () => {
+  const { deps, store } = setup();
+  await handleIssueUpdated(e1, deps);
+  const broken = { ...deps, jira: { ...deps.jira, async getIssueContext(): Promise<never> { throw new Error("boom"); } } };
+  await assert.rejects(handleIssueUpdated(e2, broken), /boom/);
+  assert.equal(await handleIssueUpdated(e2, deps), "intercept");
+  assert.equal((await store.listIntercepts()).length, 1);
+});

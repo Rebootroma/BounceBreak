@@ -22,10 +22,13 @@ export async function handleIssueUpdated(event: Event, deps: TriggerDeps): Promi
 
   const hop = extractHop(event, fieldId);
   if (!hop) return "ignored";
-  if (!(await store.appendHop(hop))) return "ignored";
+  // Duplicate delivery: skip rebounce counting, but still ensure the intercept
+  // exists (a prior attempt may have recorded the hop then failed on Jira reads).
+  const isNew = await store.appendHop(hop);
 
   const existing = await store.getIntercept(hop.issueKey);
   if (existing) {
+    if (!isNew) return "ignored";
     if (existing.state === "prevented" || existing.state === "prevented-manual") {
       await store.saveIntercept({ ...existing, rebounces: existing.rebounces + 1 });
       return "rebounce";
@@ -34,9 +37,10 @@ export async function handleIssueUpdated(event: Event, deps: TriggerDeps): Promi
   }
 
   const hops = await store.getHops(hop.issueKey);
-  if (hops.length < 2) return "hop";
+  const none = isNew ? "hop" : "ignored";
+  if (hops.length < 2) return none;
   const ctx = await jira.getIssueContext(hop.issueKey);
-  if (ctx.resolved) return "hop";
+  if (ctx.resolved) return none;
 
   const history = await jira.searchHistory(ctx.projectKey, fieldId);
   const proposal = proposeOwner({
@@ -54,7 +58,7 @@ export async function handleIssueUpdated(event: Event, deps: TriggerDeps): Promi
     createdAt: now().toISOString(),
     rebounces: 0,
   });
-  return created ? "intercept" : "hop";
+  return created ? "intercept" : none;
 }
 
 export const handle = async (event: Event): Promise<TriggerResult> => {
