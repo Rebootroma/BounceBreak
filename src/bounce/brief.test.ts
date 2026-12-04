@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { customerInput, parseFacts, verbatimFacts, briefAdf } from "./brief.ts";
+import { extractFacts } from "./llm.ts";
+import type { CustomerText, Hop } from "../types.ts";
+
+const issue = { description: "VPN fails on my laptop", created: "2026-12-01T09:00:00.000Z" };
+const comments = [
+  { id: "c1", created: "2026-12-01T10:00:00.000Z", public: true, authorAccountId: "cust", text: "Windows 11, Cisco client" },
+  { id: "c2", created: "2026-12-01T11:00:00.000Z", public: false, authorAccountId: "agent", text: "internal note" },
+  { id: "c3", created: "2026-12-01T12:00:00.000Z", public: true, authorAccountId: "app", text: "BounceBreak brief" },
+  { id: "c4", created: "2026-12-01T13:00:00.000Z", public: true, authorAccountId: "cust", text: "Still failing" },
+];
+const input: CustomerText[] = [
+  { id: "description", at: "2026-12-01T09:00:00.000Z", text: "VPN fails", source: "description" },
+  { id: "c1", at: "2026-12-01T10:00:00.000Z", text: "Windows 11", source: "comment" },
+];
+const hops: Hop[] = [
+  { id: "h1", issueKey: "H-1", from: "Network", to: "Desktop", actorAccountId: null, at: "2026-12-01T10:00:00.000Z" },
+  { id: "h2", issueKey: "H-1", from: "Desktop", to: "Network", actorAccountId: null, at: "2026-12-01T11:00:00.000Z" },
+];
+
+test("customerInput excludes private and app comments, newest first", () => {
+  const out = customerInput(issue, comments, "app");
+  assert.deepEqual(out.map((c) => c.id), ["c4", "c1", "description"]);
+  assert.equal(out[2].source, "description");
+  assert.equal(out[2].at, issue.created);
+});
+
+test("customerInput skips null description", () => {
+  const out = customerInput({ description: null, created: issue.created }, [], null);
+  assert.deepEqual(out, []);
+});
+
+test("parseFacts returns [] on garbage", () => {
+  assert.deepEqual(parseFacts("not json", input), []);
+});
+
+test("parseFacts drops unknown sourceId and copies at", () => {
+  const raw = JSON.stringify([{ text: "a", sourceId: "c1" }, { text: "b", sourceId: "zzz" }]);
+  assert.deepEqual(parseFacts(raw, input), [{ text: "a", sourceId: "c1", at: "2026-12-01T10:00:00.000Z" }]);
+});
+
+test("parseFacts caps at 6", () => {
+  const raw = JSON.stringify(Array.from({ length: 8 }, (_, i) => ({ text: `f${i}`, sourceId: "c1" })));
+  assert.equal(parseFacts(raw, input).length, 6);
+});
+
+test("parseFacts tolerates json fence", () => {
+  const raw = '```json\n[{"text":"a","sourceId":"c1"}]\n```';
+  assert.equal(parseFacts(raw, input).length, 1);
+});
+
+test("verbatimFacts truncates to 200 and caps at 6", () => {
+  const many = Array.from({ length: 8 }, (_, i): CustomerText => ({ id: `c${i}`, at: "t", text: "x".repeat(300), source: "comment" }));
+  const out = verbatimFacts(many);
+  assert.equal(out.length, 6);
+  assert.equal(out[0].text.length, 200);
+});
+
+test("extractFacts falls back when chat throws", async () => {
+  const chat = (async () => { throw new Error("boom"); }) as never;
+  const r = await extractFacts(input, { chat, timeoutMs: 1000 });
+  assert.equal(r.kind, "verbatim");
+  assert.ok(r.facts.length > 0);
+});
+
+test("extractFacts falls back on timeout", async () => {
+  const chat = (() => new Promise(() => {})) as never;
+  const r = await extractFacts(input, { chat, timeoutMs: 20 });
+  assert.equal(r.kind, "verbatim");
+});
+
+test("extractFacts falls back on empty parse", async () => {
+  const chat = (async () => ({ choices: [{ message: { content: "nope" } }] })) as never;
+  const r = await extractFacts(input, { chat, timeoutMs: 1000 });
+  assert.equal(r.kind, "verbatim");
+});
+
+test("extractFacts returns ai facts", async () => {
+  const chat = (async () => ({ choices: [{ message: { content: '[{"text":"Windows 11","sourceId":"c1"}]' } }] })) as never;
+  const r = await extractFacts(input, { chat, timeoutMs: 1000 });
+  assert.equal(r.kind, "ai");
+  assert.equal(r.facts[0].text, "Windows 11");
+});
+
+const flat = (n: unknown): string[] => {
+  const o = n as { text?: string; content?: unknown[] };
+  return [...(o.text ? [o.text] : []), ...(o.content ?? []).flatMap(flat)];
+};
+
+test("briefAdf verbatim", () => {
+  const facts = [{ text: "VPN fails", sourceId: "description", at: "2026-12-01T09:05:00.000Z" }];
+  const lines = flat(briefAdf({ hops, routedTo: "Network", facts, kind: "verbatim", proposalWhy: "4 of 5 similar" }));
+  assert.ok(lines.includes("BounceBreak handoff brief"));
+  assert.ok(lines.includes("Network → Desktop → Network"));
+  assert.ok(lines.includes("Routed to Network — 4 of 5 similar"));
+  assert.ok(lines.includes("Customer said (verbatim)"));
+  assert.ok(lines.includes("VPN fails (description 09:05)"));
+});
+
+test("briefAdf ai", () => {
+  const facts = [{ text: "Windows 11", sourceId: "c1", at: "2026-12-01T10:00:00.000Z" }];
+  const lines = flat(briefAdf({ hops, routedTo: "Network", facts, kind: "ai", proposalWhy: "w" }));
+  assert.ok(lines.includes("Customer already answered (don't re-ask)"));
+  assert.ok(lines.includes("AI-extracted"));
+  assert.ok(lines.includes("Windows 11 (comment 10:00)"));
+});
