@@ -97,18 +97,23 @@ export async function findOwningTeamFieldId(mode: "forge" | "select" = "forge"):
 
 type Comment = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
 
+/** Lets a missing-consent error escape so Forge prompts the user. */
+export async function probeUser(): Promise<void> {
+  await api.asUser().requestJira(route`/rest/api/3/myself`);
+}
+
 export async function getComments(issueKey: string): Promise<Comment[]> {
   const res = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment?limit=100`);
   if (res.status === 404) {
     // No request type (e.g. seeded while request types were missing): the servicedesk endpoint 404s, the platform one works.
     const pr = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/comment?maxResults=100`);
     const pd = (await jsonOrThrow(pr, "get comments")) as {
-      comments?: Array<{ id: string; created?: string; author?: { accountId?: string }; body?: unknown }>;
+      comments?: Array<{ id: string; created?: string; author?: { accountId?: string }; body?: unknown; jsdPublic?: boolean }>;
     };
     return (pd.comments ?? []).map((c) => ({
       id: String(c.id),
       created: c.created ?? "",
-      public: true,
+      public: c.jsdPublic !== false,
       authorAccountId: c.author?.accountId ?? "",
       text: typeof c.body === "string" ? c.body : adfText(c.body),
     }));
