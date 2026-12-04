@@ -170,8 +170,3 @@ permissions:
     - read:servicedesk-request
     - write:servicedesk-request
     - manage:servicedesk-customer
-    - read:confluence-content.summary
-    - write:confluence-content
-    - read:confluence-space.summary
-    - write:page:confluence
-    - read:space:confluence
