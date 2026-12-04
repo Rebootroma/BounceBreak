@@ -37,3 +37,39 @@ test("normalizeTeam trims and matches case-insensitively", () => {
   assert.equal(normalizeTeam("nope"), null);
   assert.equal(normalizeTeam(null), null);
 });
+
+const live = (items: object[], id = "10002") => ({
+  changelog: { id, items },
+  issue: { id: "10001", key: "HELP-1" },
+  atlassianId: "acct-1",
+  selfGenerated: false,
+});
+const F = "customfield_10045";
+const base = { field: "Owning team", fieldtype: "custom", fieldId: F };
+
+test("live shape: first set has no from key -> null, no throw", () => {
+  assert.equal(extractHop(live([{ ...base, to: "Network" }], "10001"), F), null);
+});
+
+test("live shape: from/to only (no fromString/toString), no issue.fields", () => {
+  const hop = extractHop(live([{ ...base, from: "Network", to: "Desktop" }], "10002"), F);
+  assert.equal(hop?.id, "10002");
+  assert.equal(hop?.from, "Network");
+  assert.equal(hop?.to, "Desktop");
+  const back = extractHop(live([{ ...base, from: "Desktop", to: "Network" }], "10003"), F);
+  assert.equal(back?.id, "10003");
+  assert.equal(back?.from, "Desktop");
+  assert.equal(back?.to, "Network");
+});
+
+test("REST shape: fromString/toString only still works", () => {
+  const hop = extractHop(live([{ ...base, fromString: "Network", toString: "Identity" }]), F);
+  assert.equal(hop?.from, "Network");
+  assert.equal(hop?.to, "Identity");
+});
+
+test("normalizeTeam tolerates undefined and non-strings", () => {
+  assert.equal(normalizeTeam(undefined), null);
+  assert.equal(normalizeTeam(5), null);
+  assert.equal(normalizeTeam(""), null);
+});
