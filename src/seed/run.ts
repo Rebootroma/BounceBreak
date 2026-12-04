@@ -32,6 +32,37 @@ export type SeedResult = { created: number; reused: number; warnings: string[] }
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+export type RawTransition = { id: string; name?: string; to?: { name?: string; statusCategory?: { key?: string } } };
+
+/** Picks the done-category transition that reads as "resolved"; cancel/decline-style ones only as a last resort. */
+export function pickResolveTransition<T extends RawTransition>(transitions: readonly T[] | undefined): T | undefined {
+  const done = (transitions ?? []).filter((t) => t.to?.statusCategory?.key === "done");
+  const label = (t: T) => `${t.name ?? ""} | ${t.to?.name ?? ""}`;
+  const bad = /cancel|declin|reject|won.?t/i;
+  return (
+    done.find((t) => /resolve|done|close|complete/i.test(label(t)) && !bad.test(label(t))) ??
+    done.find((t) => !bad.test(label(t))) ??
+    done[0]
+  );
+}
+
+const statusOf = (e: unknown) => /\((\d{3})\)/.exec(msgOf(e))?.[1] ?? "";
+
+/** Runs `worker` over `items` with at most `limit` in flight; `canStart` is checked before each item. */
+async function pool<T>(items: readonly T[], limit: number, canStart: () => boolean, worker: (item: T) => Promise<void>) {
+  let next = 0;
+  const run = async () => {
+    while (next < items.length) {
+      if (!canStart()) return;
+      await worker(items[next++]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+}
+
+/** Seed ticket concurrency; modest to stay under Jira rate limits. */
+export const SEED_CONCURRENCY = 4;
+
 export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedResult> {
   if (!(await jira.isProjectAdmin(projectKey))) throw new Error("Project admin required to seed");
   const sd = await jira.getServiceDeskId(projectKey);
@@ -60,17 +91,17 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
   await jira.ensureFieldOnScreens(projectKey, fieldId);
 
   const have = new Set(await jira.listRequestTypes(sd));
-  let refused = false;
+  let refused: string | null = null;
   for (const name of plan.requestTypes) {
     if (have.has(name)) continue;
     try {
       await jira.createRequestType(sd, name);
       created++;
-    } catch {
-      refused = true;
+    } catch (e) {
+      refused = statusOf(e);
     }
   }
-  if (refused) warnings.push("Request types not created — seed uses issue type history");
+  if (refused !== null) warnings.push(`Request types not created${refused ? ` (${refused})` : ""} — seed uses issue type history`);
 
   // Finds or creates the ticket; null when creation failed (warning already recorded).
   const ensureTicket = async (t: { summary: string; requestType: string; description: string }) => {
@@ -96,15 +127,14 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
     }
   };
 
-  for (const t of plan.resolved) {
-    if (outOfTime()) break;
+  const resolvedWork = async (t: (typeof plan.resolved)[number]) => {
     const key = await ensureTicket(t);
-    if (!key) continue;
+    if (!key) return;
     let state: { labels: string[]; team: Team | null; statusCategory: string | null } | null = null;
     await step(key, "Read state", async () => {
       state = await jira.getSeedIssueState(key, fieldId);
     });
-    if (!state) continue;
+    if (!state) return;
     const st = state as { labels: string[]; team: Team | null; statusCategory: string | null };
     if (!st.labels.includes(SEED_LABEL)) await step(key, "Label", () => jira.addLabel(key));
     if (st.team !== t.finalTeam) await step(key, "Set team", () => jira.setOwningTeam(key, fieldId, t.finalTeam));
@@ -115,33 +145,43 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
         warnings.push(`Could not resolve ${key} — ${msgOf(e)}`);
       }
     }
-  }
-
-  for (const t of plan.open) {
-    if (outOfTime()) break;
+  };
+  const openWork = async (t: (typeof plan.open)[number]) => {
     const key = await ensureTicket(t);
-    if (!key) continue;
+    if (!key) return;
     let labels: string[] | null = null;
     let bodies: string[] | null = null;
     await step(key, "Read state", async () => {
       labels = (await jira.getSeedIssueState(key, fieldId)).labels;
       bodies = (await jira.listCommentBodies(key)).map((b) => b.trim());
     });
-    if (!labels || !bodies) continue;
+    if (!labels || !bodies) return;
     if (!(labels as string[]).includes(SEED_LABEL)) await step(key, "Label", () => jira.addLabel(key));
     for (const c of t.comments) {
       if ((bodies as string[]).includes(c.trim())) continue;
       await step(key, "Comment", () => jira.addPublicComment(key, c));
     }
-  }
+  };
+  // One pool over both lists: ticket steps stay sequential per ticket, tickets overlap.
+  const jobs: Array<() => Promise<void>> = [
+    ...plan.resolved.map((t) => () => resolvedWork(t)),
+    ...plan.open.map((t) => () => openWork(t)),
+  ];
+  await pool(jobs, SEED_CONCURRENCY, () => !outOfTime(), (job) => job());
 
   if (partial) warnings.push("Seed partial — click Seed demo again to continue");
   return { created, reused, warnings };
 }
 
+/** Request-type ids, fetched once per run (after type creation); concurrent callers share one promise. */
+export function requestTypeResolver(fetchMap: (sd: string) => Promise<Map<string, string>>) {
+  let p: Promise<Map<string, string>> | undefined;
+  return (sd: string) => (p ??= fetchMap(sd));
+}
+
 export async function realSeedJira(): Promise<SeedJira> {
   const s = await import("../jira/service");
-  let rtIds: Map<string, string> | undefined; // request-type ids, fetched once per run (after type creation)
+  const resolveRt = requestTypeResolver(s.requestTypeMap);
   return {
     isProjectAdmin: s.isProjectAdmin,
     getFieldMode: s.getSeedFieldMode,
@@ -152,8 +192,7 @@ export async function realSeedJira(): Promise<SeedJira> {
     createRequestType: s.createRequestType,
     findSeedIssue: s.findSeedIssue,
     createRequest: async (sd, rt, summary, description) => {
-      rtIds ??= await s.requestTypeMap(sd);
-      return s.createSeedRequest(sd, rt, summary, description, rtIds);
+      return s.createSeedRequest(sd, rt, summary, description, await resolveRt(sd));
     },
     getSeedIssueState: s.getSeedIssueState,
     listCommentBodies: s.listSeedCommentBodies,

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runSeed, SEED_LABEL, type SeedJira } from "./run";
+import { runSeed, requestTypeResolver, pickResolveTransition, SEED_LABEL, type SeedJira } from "./run";
 import type { Config } from "../store/records";
 import type { Team } from "../types";
 import { seedPlan } from "./plan";
@@ -138,4 +138,59 @@ test("deadline stops processing tickets with a warning; rerun completes", async 
   assert.equal(second.reused, done);
   assert.equal(issues.size, 15);
   assert.ok(!second.warnings.some((w) => /Seed partial/.test(w)));
+});
+
+test("tickets are processed concurrently, capped at 4 in flight", async () => {
+  let inFlight = 0;
+  let max = 0;
+  const base = fake();
+  const { jira } = fake({
+    createRequest: async (sd, rt, summary, d) => {
+      inFlight++;
+      max = Math.max(max, inFlight);
+      await new Promise((r) => setTimeout(r, 10));
+      inFlight--;
+      return base.jira.createRequest(sd, rt, summary, d);
+    },
+    findSeedIssue: async (p, s) => base.jira.findSeedIssue(p, s),
+    getSeedIssueState: (k, f) => base.jira.getSeedIssueState(k, f),
+    listCommentBodies: (k) => base.jira.listCommentBodies(k),
+    addLabel: (k) => base.jira.addLabel(k),
+    setOwningTeam: (k, f, t) => base.jira.setOwningTeam(k, f, t),
+    resolveIssue: (k) => base.jira.resolveIssue(k),
+    addPublicComment: (k, b) => base.jira.addPublicComment(k, b),
+  });
+  const r = await runSeed("D", jira);
+  assert.equal(r.created, 3 + 15);
+  assert.ok(max > 1 && max <= 4, `max in flight ${max}`);
+});
+
+test("request-type map is fetched once under concurrency", async () => {
+  let fetches = 0;
+  const resolve = requestTypeResolver(async () => {
+    fetches++;
+    await new Promise((r) => setTimeout(r, 5));
+    return new Map([["a", "1"]]);
+  });
+  const maps = await Promise.all([resolve("5"), resolve("5"), resolve("5"), resolve("5")]);
+  assert.equal(fetches, 1);
+  assert.ok(maps.every((m) => m === maps[0]));
+});
+
+test("request type refusal warning includes the status", async () => {
+  const { jira } = fake({ createRequestType: async () => { throw new Error("create request type failed (400): x"); } });
+  const r = await runSeed("D", jira);
+  assert.ok(r.warnings.includes("Request types not created (400) — seed uses issue type history"));
+});
+
+test("pickResolveTransition prefers resolve over cancel", () => {
+  const d = { statusCategory: { key: "done" } };
+  const ts = [
+    { id: "1", name: "Cancel request", to: { name: "Canceled", statusCategory: d.statusCategory } },
+    { id: "2", name: "Resolve this issue", to: { name: "Resolved", statusCategory: d.statusCategory } },
+    { id: "3", name: "Start", to: { name: "In progress", statusCategory: { key: "indeterminate" } } },
+  ];
+  assert.equal(pickResolveTransition(ts)?.id, "2");
+  assert.equal(pickResolveTransition([ts[0], ts[2]])?.id, "1"); // last resort
+  assert.equal(pickResolveTransition([ts[2]]), undefined);
 });
