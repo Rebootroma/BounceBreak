@@ -270,7 +270,7 @@ export async function getServiceDeskId(projectKey: string): Promise<string | nul
   return data.values?.find((d) => d.projectKey === projectKey)?.id ?? null;
 }
 
-async function requestTypeMap(serviceDeskId: string): Promise<Map<string, string>> {
+export async function requestTypeMap(serviceDeskId: string): Promise<Map<string, string>> {
   const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
   const data = (await jsonOrThrow(res, "list request types")) as { values?: Array<{ id: string; name: string }> };
   return new Map((data.values ?? []).map((r) => [r.name, r.id]));
@@ -300,13 +300,13 @@ async function projectKeyFor(serviceDeskId: string): Promise<string | null> {
   return ((await jsonOrThrow(res, "get service desk")) as { projectKey?: string }).projectKey ?? null;
 }
 
-export async function findSeedIssue(summary: string): Promise<string | null> {
+export async function findSeedIssue(projectKey: string, summary: string): Promise<string | null> {
   const escaped = summary.replace(/["\\]/g, "\\$&");
   const res = await asApp().requestJira(route`/rest/api/3/search/jql`, {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify({
-      jql: `labels = ${SEED_LABEL} AND summary ~ "\\"${escaped}\\""`,
+      jql: `project = "${projectKey}" AND summary ~ "\\"${escaped}\\""`,
       maxResults: 5,
       fields: ["summary"],
     }),
@@ -320,8 +320,9 @@ export async function createSeedRequest(
   requestType: string,
   summary: string,
   description: string,
+  rtIds?: Map<string, string>,
 ): Promise<string> {
-  const rtId = (await requestTypeMap(serviceDeskId)).get(requestType);
+  const rtId = (rtIds ?? (await requestTypeMap(serviceDeskId))).get(requestType);
   if (rtId) {
     const res = await asUser().requestJira(route`/rest/servicedeskapi/request`, {
       method: "POST",
@@ -382,4 +383,21 @@ export async function addPublicComment(issueKey: string, body: string): Promise<
     body: JSON.stringify({ body, public: true }),
   });
   await jsonOrThrow(res, "add public comment");
+}
+
+export async function getSeedIssueState(
+  issueKey: string,
+  fieldId: string,
+): Promise<{ labels: string[]; team: Team | null; statusCategory: string | null }> {
+  const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}?fields=labels,status,${fieldId}`);
+  const f = ((await jsonOrThrow(res, "get seed issue")) as { fields: Record<string, any> }).fields;
+  return {
+    labels: (f.labels as string[] | undefined) ?? [],
+    team: teamOf(f[fieldId]),
+    statusCategory: f.status?.statusCategory?.key ?? null,
+  };
+}
+
+export async function listSeedCommentBodies(issueKey: string): Promise<string[]> {
+  return (await getComments(issueKey)).map((c) => c.text);
 }
