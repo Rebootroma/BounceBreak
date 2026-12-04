@@ -2,7 +2,7 @@ import api, { route } from "@forge/api";
 import { jsonOrThrow } from "./rest";
 import { hasProjectAdmin } from "../seed/admin";
 import { pickResolveTransition, seedableRequestType, type RawTransition } from "../seed/run";
-import { jqlField, mapHistoryIssues, teamOf, type RawIssue } from "./history";
+import { jqlField, mapHistoryIssues, requestTypeName, teamOf, type RawIssue } from "./history";
 import { createStore, kvsAdapter, type Config } from "../store/records";
 import type { HistoryTicket, Team } from "../types";
 
@@ -33,14 +33,17 @@ const adfText = (node: unknown): string => {
 
 export async function getIssueContext(issueKey: string): Promise<IssueContext> {
   const fi = await fieldInfo();
-  const fields = ["issuetype", "project", "resolutiondate", "status", "description", "created", ...(fi ? [fi.id] : [])];
+  const rtId = await findRequestTypeFieldId();
+  const fields = ["issuetype", "project", "resolutiondate", "status", "description", "created", ...(fi ? [fi.id] : []), ...(rtId ? [rtId] : [])];
   const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}?fields=${fields.join(",")}`);
   const issue = (await jsonOrThrow(res, "get issue")) as { fields: Record<string, any> };
   const f = issue.fields;
 
-  let requestType: string | null = null;
-  const sd = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}`);
-  if (sd.ok) requestType = ((await sd.json()) as { requestType?: { name?: string } }).requestType?.name ?? null;
+  let requestType: string | null = rtId ? requestTypeName(f[rtId]) : null;
+  if (!requestType) {
+    const sd = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}?expand=requestType`);
+    if (sd.ok) requestType = requestTypeName(await sd.json());
+  }
 
   return {
     requestType,
@@ -61,7 +64,7 @@ async function findRequestTypeFieldId(): Promise<string | null> {
   if (cached) return cached;
   const res = await asApp().requestJira(route`/rest/api/3/field`);
   const fields = (await jsonOrThrow(res, "list fields")) as Array<{ id: string; schema?: { custom?: string } }>;
-  const match = fields.find((f) => f.schema?.custom?.endsWith("sd-customer-request"));
+  const match = fields.find((f) => f.schema?.custom?.endsWith("sd-customer-request") || f.schema?.custom?.endsWith(":vp-origin"));
   if (!match) return null;
   await store.setConfig({ requestTypeFieldId: match.id } as RtConfig);
   return match.id;

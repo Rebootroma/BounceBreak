@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jqlField, mapHistoryIssues } from "./history";
+import { jqlField, requestTypeName, mapHistoryIssues } from "./history";
 
 const RT = "customfield_10010";
 const F = "customfield_10100";
@@ -42,4 +42,11 @@ test("falls back to statuscategorychangedate when resolutiondate is missing", ()
 test("jqlField maps custom field ids to cf[] and quotes others", () => {
   assert.equal(jqlField("customfield_10045"), "cf[10045]");
   assert.equal(jqlField("labels"), '"labels"');
+});
+
+test("requestTypeName reads requestType.name or returns null", () => {
+  assert.equal(requestTypeName({ requestType: { name: "Get IT help" } }), "Get IT help");
+  assert.equal(requestTypeName(null), null);
+  assert.equal(requestTypeName({}), null);
+  assert.equal(requestTypeName({ requestType: { name: 5 } }), null);
 });

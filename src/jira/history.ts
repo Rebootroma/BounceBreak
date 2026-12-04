@@ -11,6 +11,11 @@ export const teamOf = (v: unknown): Team | null => {
   return null;
 };
 
+export const requestTypeName = (v: unknown): string | null => {
+  const name = (v as { requestType?: { name?: unknown } } | null | undefined)?.requestType?.name;
+  return typeof name === "string" ? name : null;
+};
+
 export const jqlField = (fieldId: string): string => {
   const m = /^customfield_(\d+)$/.exec(fieldId);
   return m ? `cf[${m[1]}]` : `"${fieldId}"`;
@@ -26,12 +31,10 @@ export function mapHistoryIssues(
     const finalTeam = teamOf(i.fields[fieldId]);
     const resolvedAt = i.fields.resolutiondate ?? i.fields.statuscategorychangedate;
     if (!finalTeam || typeof resolvedAt !== "string") continue;
-    const rt = requestTypeFieldId
-      ? (i.fields[requestTypeFieldId] as { requestType?: { name?: unknown } } | null | undefined)?.requestType?.name
-      : undefined;
+    const rt = requestTypeFieldId ? requestTypeName(i.fields[requestTypeFieldId]) : null;
     out.push({
       issueKey: i.key,
-      requestType: typeof rt === "string" ? rt : null,
+      requestType: rt,
       issueType: (i.fields.issuetype as { name?: string } | undefined)?.name ?? "",
       finalTeam,
       resolvedAt,
