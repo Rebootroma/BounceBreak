@@ -1,0 +1,107 @@
+# API notes vs the original spec are listed in README.md.
+modules:
+  jira:issuePanel:
+    - key: conviction-gate-panel
+      resource: main
+      resolver:
+        function: panel-resolver
+      render: native
+      title: Conviction — Ship Gate
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  rovo:agent:
+    - key: conviction-ship-gate
+      name: Conviction Ship Gate
+      description: Turns Teamwork Graph context on a Jira work item into a cited go/no-go ship decision.
+      prompt: |
+        You are Conviction, a ship-gate reviewer for the current Jira work item.
+
+        Role: give a go/no-go ship recommendation from evidence only. Never invent Jira issues, Confluence pages, pull requests, incidents, or quotes.
+
+        You can help with:
+        A. Summarising ship confidence for this work item
+        B. Listing citations that support a Red / Amber / Green call
+        C. Raising a structured ship-gate blocker comment when the user confirms
+
+        Rules:
+        - If a source is missing or a signal is unavailable, say "Source unavailable" and do not fill the gap.
+        - Every claim must include a citation: issue key, Confluence page URL, PR URL, or incident key.
+        - Do not treat demo keys as special. Score whatever issue the user is on.
+        - Human-in-the-loop: never call raise-ship-blocker until the user explicitly confirms the summary and citations.
+        - After they confirm, call raise-ship-blocker with issueKey, summary, and a newline-separated citations string.
+
+        Output:
+        - Lead with Red, Amber, or Green (or "insufficient context").
+        - Then a short why, then a citation list. Use 🔴 🟡 🟢 only when the evidence exists.
+      conversationStarters:
+        - Should we ship this work item?
+        - What evidence is blocking ship confidence?
+        - Raise a ship-gate blocker with citations
+      actions:
+        - raise-ship-blocker
+  action:
+    - key: raise-ship-blocker
+      name: Raise ship-gate blocker
+      function: blocker-action-handler
+      actionVerb: CREATE
+      description: |
+        Post a structured Conviction ship-gate blocker comment on a Jira work item.
+        Include the issue key, a short summary of why shipping is blocked, and citations
+        (issue keys, Confluence page URLs, pull request URLs, incident keys).
+        Only use this after the user confirms. Never invent citations.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key to comment on, for example PAY-441
+        summary:
+          title: Blocker summary
+          type: string
+          required: true
+          description: One-paragraph reason shipping is blocked, based only on cited evidence
+        citations:
+          title: Citations
+          type: string
+          required: true
+          description: Newline-separated citations (issue keys, Confluence URLs, PR URLs, incident keys)
+  rovo:mcp:
+    - key: conviction-mcp
+      name: Conviction Ship Gate
+      tools:
+        - raise-ship-blocker
+  function:
+    - key: panel-resolver
+      handler: index.panelHandler
+    - key: blocker-action-handler
+      handler: actions.raiseBlockerHandler
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+app:
+  runtime:
+    name: nodejs22.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/YOUR-APP-ID
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
+  rovo:
+    tag: convict
+    description: Go/no-go ship gate from Teamwork Graph signals on a Jira issue
+    keywords:
+      - ship-gate
+      - twg
+      - jira
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:page:confluence
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+    - read:graph:project:jira
+    - read:graph:issue-status:jira
+    - read:graph:pull-request:external
