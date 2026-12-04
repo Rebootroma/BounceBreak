@@ -151,3 +151,235 @@ export async function postInternalComment(issueKey: string, adf: object): Promis
   });
   await jsonOrThrow(res, "post internal comment");
 }
+
+// ---- Seed I/O (used by src/seed/run.ts) ----
+
+const asUser = () => api.asUser();
+const JSON_HEADERS = { "Content-Type": "application/json", Accept: "application/json" };
+const SEED_LABEL = "bouncebreak-seed";
+const paragraphAdf = (text: string) => ({
+  type: "doc",
+  version: 1,
+  content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+});
+
+export async function isProjectAdmin(projectKey: string): Promise<boolean> {
+  const res = await asUser().requestJira(
+    route`/rest/api/3/mypermissions?permissions=ADMINISTER_PROJECTS&projectKey=${projectKey}`,
+  );
+  const data = (await jsonOrThrow(res, "check permissions")) as {
+    permissions?: { ADMINISTER_PROJECTS?: { havePermission?: boolean } };
+  };
+  return Boolean(data.permissions?.ADMINISTER_PROJECTS?.havePermission);
+}
+
+export async function getSeedFieldMode(): Promise<"forge" | "select"> {
+  return (await createStore(kvsAdapter()).getConfig()).fieldMode ?? "forge";
+}
+
+export async function saveSeedConfig(c: Config): Promise<void> {
+  await createStore(kvsAdapter()).setConfig(c);
+}
+
+export async function ensureOwningTeamField(mode: "forge" | "select", options: readonly Team[]): Promise<string> {
+  const existing = await findOwningTeamFieldId(mode);
+  if (mode === "forge") {
+    if (!existing) throw new Error("Owning team field not found — is the app installed on this site?");
+    return existing;
+  }
+  let id = existing;
+  if (!id) {
+    const res = await asUser().requestJira(route`/rest/api/3/field`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        name: "Owning team",
+        description: "Team that owns this request (BounceBreak)",
+        type: "com.atlassian.jira.plugin.system.customfieldtypes:select",
+        searcherKey: "com.atlassian.jira.plugin.system.customfieldtypes:multiselectsearcher",
+      }),
+    });
+    id = ((await jsonOrThrow(res, "create field")) as { id: string }).id;
+  }
+  const ctxRes = await asUser().requestJira(route`/rest/api/3/field/${id}/context`);
+  const ctx = ((await jsonOrThrow(ctxRes, "list field contexts")) as { values?: Array<{ id: string }> }).values?.[0]?.id;
+  if (!ctx) throw new Error("Owning team field has no context");
+  const optRes = await asUser().requestJira(route`/rest/api/3/field/${id}/context/${ctx}/option`);
+  const have = new Set(
+    ((await jsonOrThrow(optRes, "list options")) as { values?: Array<{ value: string }> }).values?.map((o) => o.value),
+  );
+  const missing = options.filter((o) => !have.has(o));
+  if (missing.length) {
+    const res = await asUser().requestJira(route`/rest/api/3/field/${id}/context/${ctx}/option`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ options: missing.map((value) => ({ value })) }),
+    });
+    await jsonOrThrow(res, "create options");
+  }
+  await createStore(kvsAdapter()).setConfig({ fieldId: id, fieldMode: "select" });
+  return id;
+}
+
+export async function ensureFieldOnScreens(projectKey: string, fieldId: string): Promise<void> {
+  const pRes = await asUser().requestJira(route`/rest/api/3/project/${projectKey}`);
+  const { id: projectId } = (await jsonOrThrow(pRes, "get project")) as { id: string };
+  const itssRes = await asUser().requestJira(route`/rest/api/3/issuetypescreenscheme/project?projectId=${projectId}`);
+  const itss = ((await jsonOrThrow(itssRes, "get issue type screen scheme")) as {
+    values?: Array<{ issueTypeScreenScheme?: { id: string } }>;
+  }).values?.[0]?.issueTypeScreenScheme?.id;
+  if (!itss) return;
+  const mapRes = await asUser().requestJira(route`/rest/api/3/issuetypescreenscheme/mapping?issueTypeScreenSchemeId=${itss}`);
+  const schemeIds = [
+    ...new Set(
+      ((await jsonOrThrow(mapRes, "get screen scheme mappings")) as { values?: Array<{ screenSchemeId: string }> }).values?.map(
+        (m) => m.screenSchemeId,
+      ),
+    ),
+  ];
+  const screenIds = new Set<number>();
+  for (const sid of schemeIds) {
+    const res = await asUser().requestJira(route`/rest/api/3/screenscheme?id=${sid}`);
+    const vals = ((await jsonOrThrow(res, "get screen scheme")) as {
+      values?: Array<{ screens?: Record<string, number | undefined> }>;
+    }).values;
+    for (const v of vals ?? []) for (const n of Object.values(v.screens ?? {})) if (n) screenIds.add(n);
+  }
+  for (const screenId of screenIds) {
+    const tabsRes = await asUser().requestJira(route`/rest/api/3/screens/${screenId}/tabs`);
+    const tabs = (await jsonOrThrow(tabsRes, "get screen tabs")) as Array<{ id: number }>;
+    let present = false;
+    for (const tab of tabs) {
+      const fRes = await asUser().requestJira(route`/rest/api/3/screens/${screenId}/tabs/${tab.id}/fields`);
+      const fields = (await jsonOrThrow(fRes, "get tab fields")) as Array<{ id: string }>;
+      if (fields.some((f) => f.id === fieldId)) present = true;
+    }
+    if (present || !tabs.length) continue;
+    const add = await asUser().requestJira(route`/rest/api/3/screens/${screenId}/tabs/${tabs[0].id}/fields`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ fieldId }),
+    });
+    await jsonOrThrow(add, "add field to screen");
+  }
+}
+
+export async function getServiceDeskId(projectKey: string): Promise<string | null> {
+  const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk`);
+  const data = (await jsonOrThrow(res, "list service desks")) as { values?: Array<{ id: string; projectKey: string }> };
+  return data.values?.find((d) => d.projectKey === projectKey)?.id ?? null;
+}
+
+async function requestTypeMap(serviceDeskId: string): Promise<Map<string, string>> {
+  const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
+  const data = (await jsonOrThrow(res, "list request types")) as { values?: Array<{ id: string; name: string }> };
+  return new Map((data.values ?? []).map((r) => [r.name, r.id]));
+}
+
+export async function listRequestTypeNames(serviceDeskId: string): Promise<string[]> {
+  return [...(await requestTypeMap(serviceDeskId)).keys()];
+}
+
+export async function createRequestType(serviceDeskId: string, name: string): Promise<void> {
+  const groupsRes = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttypegroup`);
+  const groupId = ((await jsonOrThrow(groupsRes, "list request type groups")) as { values?: Array<{ id: string }> }).values?.[0]?.id;
+  const tRes = await asUser().requestJira(route`/rest/api/3/project/${(await projectKeyFor(serviceDeskId)) ?? ""}`);
+  const issueTypeId = ((await jsonOrThrow(tRes, "get project")) as { issueTypes?: Array<{ id: string; subtask: boolean }> }).issueTypes?.find(
+    (t) => !t.subtask,
+  )?.id;
+  const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ name, description: name, issueTypeId, groupIds: groupId ? [groupId] : [] }),
+  });
+  await jsonOrThrow(res, "create request type");
+}
+
+async function projectKeyFor(serviceDeskId: string): Promise<string | null> {
+  const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}`);
+  return ((await jsonOrThrow(res, "get service desk")) as { projectKey?: string }).projectKey ?? null;
+}
+
+export async function findSeedIssue(summary: string): Promise<string | null> {
+  const escaped = summary.replace(/["\\]/g, "\\$&");
+  const res = await asApp().requestJira(route`/rest/api/3/search/jql`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      jql: `labels = ${SEED_LABEL} AND summary ~ "\\"${escaped}\\""`,
+      maxResults: 5,
+      fields: ["summary"],
+    }),
+  });
+  const data = (await jsonOrThrow(res, "find seed issue")) as { issues?: Array<{ key: string; fields?: { summary?: string } }> };
+  return data.issues?.find((i) => i.fields?.summary === summary)?.key ?? null;
+}
+
+export async function createSeedRequest(
+  serviceDeskId: string,
+  requestType: string,
+  summary: string,
+  description: string,
+): Promise<string> {
+  const rtId = (await requestTypeMap(serviceDeskId)).get(requestType);
+  if (rtId) {
+    const res = await asUser().requestJira(route`/rest/servicedeskapi/request`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        serviceDeskId,
+        requestTypeId: rtId,
+        requestFieldValues: { summary, description },
+      }),
+    });
+    return ((await jsonOrThrow(res, "create request")) as { issueKey: string }).issueKey;
+  }
+  // Fallback when request types could not be created: plain issue on the first non-subtask issue type.
+  const projectKey = await projectKeyFor(serviceDeskId);
+  const pRes = await asUser().requestJira(route`/rest/api/3/project/${projectKey ?? ""}`);
+  const issueTypeId = ((await jsonOrThrow(pRes, "get project")) as { issueTypes?: Array<{ id: string; subtask: boolean }> }).issueTypes?.find(
+    (t) => !t.subtask,
+  )?.id;
+  const res = await asUser().requestJira(route`/rest/api/3/issue`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      fields: { project: { key: projectKey }, issuetype: { id: issueTypeId }, summary, description: paragraphAdf(description) },
+    }),
+  });
+  return ((await jsonOrThrow(res, "create issue")) as { key: string }).key;
+}
+
+export async function addSeedLabel(issueKey: string): Promise<void> {
+  const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}`, {
+    method: "PUT",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ update: { labels: [{ add: SEED_LABEL }] } }),
+  });
+  if (!res.ok) await jsonOrThrow(res, "add seed label");
+}
+
+export async function resolveSeedIssue(issueKey: string): Promise<boolean> {
+  const tRes = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`);
+  const { transitions } = (await jsonOrThrow(tRes, "get transitions")) as {
+    transitions?: Array<{ id: string; to?: { statusCategory?: { key?: string } } }>;
+  };
+  const done = transitions?.find((t) => t.to?.statusCategory?.key === "done");
+  if (!done) return false;
+  const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ transition: { id: done.id } }),
+  });
+  if (!res.ok) await jsonOrThrow(res, "transition issue");
+  return true;
+}
+
+export async function addPublicComment(issueKey: string, body: string): Promise<void> {
+  const res = await asUser().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ body, public: true }),
+  });
+  await jsonOrThrow(res, "add public comment");
+}
