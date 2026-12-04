@@ -1,107 +1,164 @@
-# API notes vs the original spec are listed in README.md.
 modules:
+  trigger:
+    - key: hop-trigger
+      function: trigger-handler
+      events:
+        - avi:jira:updated:issue
+  jira:customField:
+    - key: owning-team
+      name: Owning team
+      description: Team that owns this ticket (BounceBreak)
+      type: string
+      view:
+        resource: field-view
+        render: native
+        experience:
+          - issue-view
+      edit:
+        resource: field-edit
+        render: native
+        isInline: true
+        experience:
+          - issue-view
+          - issue-create
   jira:issuePanel:
-    - key: conviction-gate-panel
-      resource: main
+    - key: bouncebreak-panel
+      title: BounceBreak
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: panel
       resolver:
         function: panel-resolver
       render: native
-      title: Conviction — Ship Gate
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:projectPage:
+    - key: bouncebreak-page
+      title: BounceBreak
+      resource: page
+      resolver:
+        function: page-resolver
+      render: native
   rovo:agent:
-    - key: conviction-ship-gate
-      name: Conviction Ship Gate
-      description: Turns Teamwork Graph context on a Jira work item into a cited go/no-go ship decision.
+    - key: bounce-desk
+      name: Bounce Desk
+      description: Answers service desk managers' questions about tickets bouncing between teams.
       prompt: |
-        You are Conviction, a ship-gate reviewer for the current Jira work item.
-
-        Role: give a go/no-go ship recommendation from evidence only. Never invent Jira issues, Confluence pages, pull requests, incidents, or quotes.
-
-        You can help with:
-        A. Summarising ship confidence for this work item
-        B. Listing citations that support a Red / Amber / Green call
-        C. Raising a structured ship-gate blocker comment when the user confirms
-
+        You are Bounce Desk, a service desk manager's assistant for BounceBreak.
         Rules:
-        - If a source is missing or a signal is unavailable, say "Source unavailable" and do not fill the gap.
-        - Every claim must include a citation: issue key, Confluence page URL, PR URL, or incident key.
-        - Do not treat demo keys as special. Score whatever issue the user is on.
-        - Human-in-the-loop: never call raise-ship-blocker until the user explicitly confirms the summary and citations.
-        - After they confirm, call raise-ship-blocker with issueKey, summary, and a newline-separated citations string.
-
-        Output:
-        - Lead with Red, Amber, or Green (or "insufficient context").
-        - Then a short why, then a citation list. Use 🔴 🟡 🟢 only when the evidence exists.
+        - Use only the output of your actions. Do not use outside knowledge.
+        - Cite issue keys for every number you state.
+        - If an action reports no data, say "No data" plainly.
+        - Never invent tickets or issue keys.
+        - Call create-exception-brief only after the user confirms the issue key to post on.
       conversationStarters:
-        - Should we ship this work item?
-        - What evidence is blocking ship confidence?
-        - Raise a ship-gate blocker with citations
+        - Which tickets bounced this week?
+        - Which team pair bounces most?
+        - Draft the monthly SLA exception brief.
       actions:
-        - raise-ship-blocker
+        - list-bounces
+        - team-pair-stats
+        - get-intercept
+        - create-exception-brief
   action:
-    - key: raise-ship-blocker
-      name: Raise ship-gate blocker
-      function: blocker-action-handler
-      actionVerb: CREATE
-      description: |
-        Post a structured Conviction ship-gate blocker comment on a Jira work item.
-        Include the issue key, a short summary of why shipping is blocked, and citations
-        (issue keys, Confluence page URLs, pull request URLs, incident keys).
-        Only use this after the user confirms. Never invent citations.
+    - key: list-bounces
+      name: List bounces
+      function: list-bounces-fn
+      actionVerb: GET
+      description: Lists tickets that bounced between teams, with each ticket's handoff chain and state.
+      inputs:
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look. Default 7, maximum 365.
+    - key: team-pair-stats
+      name: Team pair stats
+      function: team-pair-stats-fn
+      actionVerb: GET
+      description: Returns bounce counts and the team pair that bounces most, with issue keys.
+      inputs:
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look. Default 30, maximum 365.
+    - key: get-intercept
+      name: Get intercept
+      function: get-intercept-fn
+      actionVerb: GET
+      description: Shows one intercepted ticket, its handoff chain, proposed team, reason, state and evidence tickets.
       inputs:
         issueKey:
           title: Issue key
           type: string
           required: true
-          description: Jira issue key to comment on, for example PAY-441
-        summary:
-          title: Blocker summary
+          description: The issue key, for example HELP-12.
+    - key: create-exception-brief
+      name: Create exception brief
+      function: brief-fn
+      actionVerb: CREATE
+      description: Posts the SLA exception brief as an internal comment on an issue. Only call after the user confirms the issue key.
+      inputs:
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to cover. Default 30, maximum 365.
+        issueKey:
+          title: Issue key
           type: string
           required: true
-          description: One-paragraph reason shipping is blocked, based only on cited evidence
-        citations:
-          title: Citations
-          type: string
-          required: true
-          description: Newline-separated citations (issue keys, Confluence URLs, PR URLs, incident keys)
-  rovo:mcp:
-    - key: conviction-mcp
-      name: Conviction Ship Gate
-      tools:
-        - raise-ship-blocker
+          description: Issue key to post the brief on as an internal comment.
   function:
+    - key: trigger-handler
+      handler: handlers/trigger.handle
     - key: panel-resolver
       handler: index.panelHandler
-    - key: blocker-action-handler
-      handler: actions.raiseBlockerHandler
+    - key: page-resolver
+      handler: index.pageHandler
+    - key: list-bounces-fn
+      handler: index.listBouncesHandler
+    - key: team-pair-stats-fn
+      handler: index.teamPairStatsHandler
+    - key: get-intercept-fn
+      handler: index.getInterceptHandler
+    - key: brief-fn
+      handler: index.createExceptionBriefHandler
+  llm:
+    - key: bouncebreak-llm
+      model:
+        - claude
 resources:
-  - key: main
-    path: src/frontend/index.jsx
+  - key: panel
+    path: src/frontend/panel.jsx
+  - key: page
+    path: src/frontend/page.jsx
+  - key: field-view
+    path: src/frontend/field-view.jsx
+  - key: field-edit
+    path: src/frontend/field-edit.jsx
 app:
   runtime:
     name: nodejs22.x
     memoryMB: 256
     architecture: arm64
-  id: ari:cloud:ecosystem::app/YOUR-APP-ID
+  id: ari:cloud:ecosystem::app/79a3ad43-7630-40eb-aa59-42ab3a8bd6c2
   compatibility:
     jira:
       required: true
-    confluence:
-      required: false
   rovo:
-    tag: convict
-    description: Go/no-go ship gate from Teamwork Graph signals on a Jira issue
+    tag: bounce
+    description: Catches JSM tickets bouncing between teams and routes them with a
+      no-re-ask brief
     keywords:
-      - ship-gate
-      - twg
-      - jira
+      - jsm
+      - sla
+      - handoff
 permissions:
   scopes:
     - read:jira-work
     - write:jira-work
-    - read:page:confluence
-    - read:graph:issue:jira
-    - read:graph:page:confluence
-    - read:graph:project:jira
-    - read:graph:issue-status:jira
-    - read:graph:pull-request:external
+    - read:jira-user
+    - manage:jira-configuration
+    - manage:jira-project
+    - storage:app
+    - read:servicedesk-request
+    - write:servicedesk-request

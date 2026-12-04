@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createStore, type Kv } from "./records";
+import type { Hop, Intercept } from "../types";
+
+function fakeKv(): Kv {
+  const m = new Map<string, unknown>();
+  return {
+    async get<T>(k: string) { return m.get(k) as T | undefined; },
+    async set(k: string, v: unknown) { m.set(k, v); },
+    async listByPrefix<T>(p: string) {
+      return [...m.entries()].filter(([k]) => k.startsWith(p)).map(([key, value]) => ({ key, value: value as T }));
+    },
+  };
+}
+
+const hop = (id: string, at: string, issueKey = "JSM-1"): Hop =>
+  ({ id, issueKey, from: "Network", to: "Desktop", actorAccountId: null, at });
+const intercept = (issueKey = "JSM-1"): Intercept => ({
+  issueKey, state: "open", proposal: { team: null, keep: false, why: "", evidence: [] },
+  createdAt: "2026-01-01T00:00:00Z", rebounces: 0,
+});
+
+test("appendHop dedupes by id", async () => {
+  const s = createStore(fakeKv());
+  assert.equal(await s.appendHop(hop("a", "2026-01-01T00:00:00Z")), true);
+  assert.equal(await s.appendHop(hop("a", "2026-01-01T00:00:00Z")), false);
+  assert.equal((await s.getHops("JSM-1")).length, 1);
+});
+
+test("getHops sorted by at and scoped to issue", async () => {
+  const s = createStore(fakeKv());
+  await s.appendHop(hop("b", "2026-01-02T00:00:00Z"));
+  await s.appendHop(hop("a", "2026-01-01T00:00:00Z"));
+  await s.appendHop(hop("c", "2026-01-03T00:00:00Z", "JSM-2"));
+  assert.deepEqual((await s.getHops("JSM-1")).map((h) => h.id), ["a", "b"]);
+  assert.equal((await s.listAllHops()).length, 3);
+});
+
+test("createInterceptIfAbsent true then false", async () => {
+  const s = createStore(fakeKv());
+  assert.equal(await s.createInterceptIfAbsent(intercept()), true);
+  assert.equal(await s.createInterceptIfAbsent(intercept()), false);
+  assert.equal((await s.getIntercept("JSM-1"))?.state, "open");
+});
+
+test("saveIntercept and listIntercepts", async () => {
+  const s = createStore(fakeKv());
+  await s.saveIntercept({ ...intercept("JSM-1"), state: "dismissed" });
+  await s.saveIntercept(intercept("JSM-2"));
+  assert.equal((await s.listIntercepts()).length, 2);
+  assert.equal((await s.getIntercept("JSM-1"))?.state, "dismissed");
+});
+
+test("config defaults to {} and setConfig merges", async () => {
+  const s = createStore(fakeKv());
+  assert.deepEqual(await s.getConfig(), {});
+  await s.setConfig({ fieldId: "customfield_1" });
+  await s.setConfig({ projectKey: "JSM" });
+  assert.deepEqual(await s.getConfig(), { fieldId: "customfield_1", projectKey: "JSM" });
+});

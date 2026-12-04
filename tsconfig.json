@@ -7,7 +7,6 @@
     "strict": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "noEmit": true,
     "lib": ["ES2022"],
     "types": ["node"]
   },
