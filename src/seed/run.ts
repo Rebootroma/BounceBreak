@@ -39,16 +39,21 @@ const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export type RawTransition = { id: string; name?: string; to?: { name?: string; statusCategory?: { key?: string } } };
 
-/** Picks the done-category transition that reads as "resolved"; cancel/decline-style ones only as a last resort. */
+const BAD_TRANSITION = /cancel|declin|reject|won.?t/i;
+
+/** Picks the done-category transition that reads as "resolved". Cancel/decline/reject-style ones are never picked. */
 export function pickResolveTransition<T extends RawTransition>(transitions: readonly T[] | undefined): T | undefined {
   const done = (transitions ?? []).filter((t) => t.to?.statusCategory?.key === "done");
   const label = (t: T) => `${t.name ?? ""} | ${t.to?.name ?? ""}`;
-  const bad = /cancel|declin|reject|won.?t/i;
-  return (
-    done.find((t) => /resolve|done|close|complete/i.test(label(t)) && !bad.test(label(t))) ??
-    done.find((t) => !bad.test(label(t))) ??
-    done[0]
-  );
+  const good = done.filter((t) => !BAD_TRANSITION.test(label(t)));
+  return good.find((t) => /resolve|done|close|complete/i.test(label(t))) ?? good[0];
+}
+
+/** First step towards a done transition: a non-done, non-cancel transition, preferring "in progress"-style names. */
+export function pickProgressTransition<T extends RawTransition>(transitions: readonly T[] | undefined): T | undefined {
+  const label = (t: T) => `${t.name ?? ""} | ${t.to?.name ?? ""}`;
+  const open = (transitions ?? []).filter((t) => t.to?.statusCategory?.key !== "done" && !BAD_TRANSITION.test(label(t)));
+  return open.find((t) => /progress|start|work|begin/i.test(label(t))) ?? open[0];
 }
 
 export type RequestTypeRef = { id: string; name: string };
@@ -175,7 +180,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
     if (st.team !== t.finalTeam) await step(key, "Set team", () => jira.setOwningTeam(key, fieldId, t.finalTeam));
     if (st.statusCategory !== "done") {
       try {
-        if (!(await jira.resolveIssue(key))) warnings.push(`Could not resolve ${key} — no done transition`);
+        if (!(await jira.resolveIssue(key))) warnings.push(`Could not resolve ${key} — no done transition (cancel/decline-style transitions are skipped)`);
       } catch (e) {
         if (isAuthError(e)) throw e;
         warnings.push(`Could not resolve ${key} — ${msgOf(e)}`);

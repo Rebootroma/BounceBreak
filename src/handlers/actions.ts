@@ -8,6 +8,7 @@ export type ActionDeps = {
   now: () => Date;
   jira: {
     postInternalComment(issueKey: string, adf: object): Promise<void>;
+    hasIssuePermissions(issueKey: string, accountId: string, permissions: readonly string[]): Promise<boolean>;
   };
 };
 
@@ -26,7 +27,7 @@ async function load(days: number, deps: ActionDeps) {
   const inR = (iso: string) => Date.parse(iso) >= from.getTime() && Date.parse(iso) <= to.getTime();
   const intercepts = all.filter((i) => inR(i.createdAt)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // Chains and idle minutes use every hop of a ticket; the range only picks intercepts and feeds stats.
-  return { intercepts, hops: allHops, stats: computeStats(all, allHops, { from, to }) };
+  return { intercepts, hops: allHops, stats: computeStats(all, allHops, { from, to }), from, to };
 }
 
 const hopsFor = (hops: Hop[], key: string) => hops.filter((h) => h.issueKey === key).sort((a, b) => a.at.localeCompare(b.at));
@@ -70,13 +71,26 @@ function markdownToAdf(md: string) {
   return { type: "doc", version: 1, content };
 }
 
-export async function createExceptionBrief(input: { days?: unknown; issueKey?: unknown }, deps: ActionDeps): Promise<string> {
+export async function createExceptionBrief(input: { days?: unknown; issueKey?: unknown }, deps: ActionDeps, accountId?: string): Promise<string> {
   const issueKey = typeof input?.issueKey === "string" ? input.issueKey.trim() : "";
   if (!issueKey) return "Need an issue key to post the brief.";
   if (!KEY_RE.test(issueKey)) return "Invalid issue key.";
+  const refusal = `You don't have permission to comment on ${issueKey}.`;
+  if (!accountId) return refusal;
+  let allowed = false;
+  try {
+    allowed = await deps.jira.hasIssuePermissions(issueKey, accountId, ["BROWSE_PROJECTS", "ADD_COMMENTS"]);
+  } catch {
+    allowed = false;
+  }
+  if (!allowed) return refusal;
   const days = cleanDays(input?.days, 30);
-  const { intercepts, hops, stats } = await load(days, deps);
-  await deps.jira.postInternalComment(issueKey, markdownToAdf(exceptionBriefMarkdown(stats, intercepts, hops, days)));
+  const { intercepts, hops, stats, from, to } = await load(days, deps);
+  try {
+    await deps.jira.postInternalComment(issueKey, markdownToAdf(exceptionBriefMarkdown(stats, intercepts, hops, { days, from, to })));
+  } catch (e) {
+    return `Could not post the brief to ${issueKey}: ${e instanceof Error ? e.message : String(e)}`;
+  }
   return `Posted brief as internal comment on ${issueKey}.`;
 }
 
@@ -85,8 +99,10 @@ async function realDeps(): Promise<ActionDeps> {
   const [{ createStore, kvsAdapter }, jira] = await Promise.all([import("../store/records"), import("../jira/service")]);
   return { store: createStore(kvsAdapter()), now: () => new Date(), jira };
 }
-const wire = <T>(fn: (input: T, deps: ActionDeps) => Promise<string>) =>
-  async (payload: T): Promise<string> => fn(payload ?? ({} as T), await realDeps());
+// The invoking user's accountId is context.principal.accountId (second handler argument), never an input.
+const accountIdOf = (ctx: any): string | undefined => ctx?.principal?.accountId ?? ctx?.accountId;
+const wire = <T>(fn: (input: T, deps: ActionDeps, accountId?: string) => Promise<string>) =>
+  async (payload: T, ctx?: unknown): Promise<string> => fn(payload ?? ({} as T), await realDeps(), accountIdOf(ctx));
 
 export const listBouncesHandler = wire(listBounces);
 export const teamPairStatsHandler = wire(teamPairStats);

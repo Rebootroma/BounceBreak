@@ -1,7 +1,7 @@
 import api, { route } from "@forge/api";
 import { jsonOrThrow } from "./rest";
-import { hasProjectAdmin } from "../seed/admin";
-import { pickResolveTransition, seedableRequestType, type RawTransition } from "../seed/run";
+import { hasProjectAdmin, hasProjectPermissions } from "../seed/admin";
+import { pickProgressTransition, pickResolveTransition, seedableRequestType, type RawTransition } from "../seed/run";
 import { jqlField, mapHistoryIssues, requestTypeName, teamOf, type RawIssue } from "./history";
 import { createStore, kvsAdapter, type Config } from "../store/records";
 import type { HistoryTicket, Team } from "../types";
@@ -186,6 +186,27 @@ export async function isProjectAdmin(projectKey: string, accountId: string): Pro
   return hasProjectAdmin(await jsonOrThrow(res, "check permissions"), projectId);
 }
 
+/**
+ * Checks (asApp) whether accountId holds every permission on the project of issueKey.
+ * Fails closed: empty accountId or any API error returns false.
+ */
+export async function hasIssuePermissions(issueKey: string, accountId: string, permissions: readonly string[]): Promise<boolean> {
+  if (!accountId) return false;
+  try {
+    const iRes = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}?fields=project`);
+    const projectId = Number(((await jsonOrThrow(iRes, "get issue project")) as { fields?: { project?: { id?: string } } }).fields?.project?.id);
+    if (!Number.isFinite(projectId)) return false;
+    const res = await asApp().requestJira(route`/rest/api/3/permissions/check`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ accountId, projectPermissions: [{ permissions: [...permissions], projects: [projectId] }] }),
+    });
+    return hasProjectPermissions(await jsonOrThrow(res, "check permissions"), projectId, permissions);
+  } catch {
+    return false;
+  }
+}
+
 export async function getSeedFieldMode(): Promise<"forge" | "select"> {
   return (await createStore(kvsAdapter()).getConfig()).fieldMode ?? "forge";
 }
@@ -343,19 +364,28 @@ export async function addSeedLabel(issueKey: string): Promise<void> {
 }
 
 export async function resolveSeedIssue(issueKey: string): Promise<boolean> {
-  const tRes = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`);
-  const { transitions } = (await jsonOrThrow(tRes, "get transitions")) as {
-    transitions?: RawTransition[];
+  const post = async (id: string, label: string) => {
+    const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ transition: { id } }),
+    });
+    if (!res.ok) await jsonOrThrow(res, label);
   };
-  const done = pickResolveTransition(transitions);
-  if (!done) return false;
-  const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ transition: { id: done.id } }),
-  });
-  if (!res.ok) await jsonOrThrow(res, "transition issue");
-  return true;
+  // Two steps at most: some workflows need one non-done step (e.g. In progress) before a done transition exists.
+  for (let step = 0; step < 2; step++) {
+    const tRes = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`);
+    const { transitions } = (await jsonOrThrow(tRes, "get transitions")) as { transitions?: RawTransition[] };
+    const done = pickResolveTransition(transitions);
+    if (done) {
+      await post(done.id, "transition issue");
+      return true;
+    }
+    const first = step === 0 ? pickProgressTransition(transitions) : undefined;
+    if (!first) return false;
+    await post(first.id, "transition issue (first step)");
+  }
+  return false;
 }
 
 export async function addPublicComment(issueKey: string, body: string): Promise<void> {

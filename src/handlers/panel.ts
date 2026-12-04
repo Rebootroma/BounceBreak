@@ -1,4 +1,4 @@
-import { briefAdf, customerInput } from "../bounce/brief";
+import { briefAdf, customerInput, needsFieldWrite, routingLine } from "../bounce/brief";
 import { extractFacts, type LlmDeps } from "../bounce/llm";
 import { TEAMS, type Hop, type Intercept, type Team } from "../types";
 import type { createStore } from "../store/records";
@@ -9,7 +9,7 @@ export type PanelDeps = {
   jira: Pick<
     typeof service,
     | "getIssueContext" | "getComments" | "findOwningTeamFieldId"
-    | "setOwningTeam" | "postInternalComment"
+    | "setOwningTeam" | "postInternalComment" | "hasIssuePermissions"
   >;
   chat: LlmDeps["chat"];
   now: () => Date;
@@ -30,8 +30,14 @@ export async function getPanelState(issueKey: string, deps: PanelDeps): Promise<
   return { hops, intercept: intercept ?? null, teams: TEAMS };
 }
 
-export async function decide(issueKey: string, action: Action, deps: PanelDeps): Promise<Intercept> {
+export const PERMISSION_REFUSAL = "You need Edit and Comment permission on this project.";
+
+export async function decide(issueKey: string, action: Action, deps: PanelDeps, accountId?: string): Promise<Intercept> {
   const { store, jira, chat, now } = deps;
+  if (!accountId || !(await jira.hasIssuePermissions(issueKey, accountId, ["EDIT_ISSUES", "ADD_COMMENTS"]))) {
+    throw new Error(PERMISSION_REFUSAL);
+  }
+  if (!["accept", "pick", "dismiss"].includes((action as { kind?: string } | null)?.kind ?? "")) throw new Error("Unknown action");
   const current = await store.getIntercept(issueKey);
   if (!current) throw new Error("No intercept for this issue");
   if (current.state !== "open") throw new Error("Already decided");
@@ -53,13 +59,13 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps):
   const input = customerInput({ description: ctx.description, created: ctx.created }, comments);
   const { facts, kind } = await extractFacts(input, { chat, timeoutMs: 10000 });
 
-  if (!(action.kind === "accept" && proposal.keep)) {
+  if (needsFieldWrite(ctx.currentTeam, routedTo)) {
     const config = await store.getConfig();
     const fieldId = config.fieldId ?? (await jira.findOwningTeamFieldId(config.fieldMode ?? "forge"));
     if (!fieldId) throw new Error("Owning team field not found");
     await jira.setOwningTeam(issueKey, fieldId, routedTo);
   }
-  await jira.postInternalComment(issueKey, briefAdf({ hops, routedTo, facts, kind, proposalWhy: proposal.why }));
+  await jira.postInternalComment(issueKey, briefAdf({ hops, routedTo, facts, kind, routing: routingLine({ routedTo, how: action.kind, currentTeam: ctx.currentTeam, proposal }) }));
 
   const saved: Intercept = {
     ...current,
@@ -84,6 +90,6 @@ export const panelHandler = async (req: any, ctx: any) => {
   const resolver = new Resolver();
   const keyOf = (r: any): string => r.context.extension.issue.key;
   resolver.define("getState", ({ context }: any) => getPanelState(keyOf({ context }), deps));
-  resolver.define("decide", ({ payload, context }: any) => decide(keyOf({ context }), payload.action, deps));
+  resolver.define("decide", ({ payload, context }: any) => decide(keyOf({ context }), payload.action, deps, context.accountId));
   return resolver.getDefinitions()(req, ctx);
 };

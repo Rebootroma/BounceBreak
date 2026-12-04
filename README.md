@@ -8,7 +8,7 @@ Built for Atlassian Codegeist 2026.
 
 You need:
 
-- A Jira site with a Jira Service Management (company-managed) service project.
+- A Jira site with a Jira Service Management (company-managed) service project. The seed is tested on the "IT service management" JSM template. Other templates may need manual history (their workflows can lack a direct resolve transition).
 - Project admin rights on that project. The person who clicks Seed must be a project admin.
 - Rovo enabled on the site. The Bounce Desk agent needs it.
 

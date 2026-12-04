@@ -72,6 +72,7 @@ const App = () => {
 
   const title = `Bounced ${hops.length}× in ${duration(hops[0].at, hops[hops.length - 1].at)}`;
   const noHistory = proposal.team === null;
+  const keeping = !noHistory && proposal.team === hops[hops.length - 1]?.to;
   const pickable = teams.filter((t) => t !== hops[hops.length - 1]?.to);
 
   return (
@@ -82,7 +83,7 @@ const App = () => {
           <Text>{chainOf(hops)}</Text>
           {noHistory ? (
             <Text>No history — pick manually</Text>
-          ) : proposal.keep ? (
+          ) : keeping ? (
             <Text>Keep with {proposal.team}</Text>
           ) : (
             <Text>Proposed owner: {proposal.team}</Text>
@@ -109,7 +110,7 @@ const App = () => {
       <ButtonGroup>
         {!noHistory ? (
           <Button appearance="primary" isDisabled={busy} onClick={() => act({ kind: "accept" })}>
-            {proposal.keep ? "Accept & keep" : "Accept & route"}
+            {keeping ? "Accept & keep" : "Accept & route"}
           </Button>
         ) : null}
         <Button isDisabled={busy} onClick={() => act({ kind: "dismiss" })}>Dismiss</Button>

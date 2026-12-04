@@ -58,15 +58,41 @@ export function verbatimFacts(input: CustomerText[]): Fact[] {
   return input.slice(0, MAX_FACTS).map((i) => ({ text: i.text.slice(0, MAX_TEXT), sourceId: i.id, at: i.at }));
 }
 
-const hhmm = (iso: string) => new Date(iso).toISOString().slice(11, 16);
+/** "HH:MM UTC", or the raw value when it is not a valid date (never throws). */
+export function formatTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso || "unknown time";
+  return `${new Date(ms).toISOString().slice(11, 16)} UTC`;
+}
 
-export function briefAdf(args: { hops: Hop[]; routedTo: Team; facts: Fact[]; kind: "ai" | "verbatim"; proposalWhy: string }) {
-  const { hops, routedTo, facts, kind, proposalWhy } = args;
+/** The field is written only when the target differs from the live current team. */
+export const needsFieldWrite = (currentTeam: Team | null, target: Team): boolean => currentTeam !== target;
+
+/** Routing line of the handoff brief; says what actually happened, not what was stored on the proposal. */
+export function routingLine(args: {
+  routedTo: Team;
+  how: "accept" | "pick";
+  currentTeam: Team | null;
+  proposal: { team: Team | null; why: string };
+}): string {
+  const { routedTo, how, currentTeam, proposal } = args;
+  if (how === "pick" && routedTo !== proposal.team) {
+    return proposal.team
+      ? `Routed to ${routedTo} — picked by agent (proposal was ${proposal.team}: ${proposal.why})`
+      : `Routed to ${routedTo} — picked by agent`;
+  }
+  return needsFieldWrite(currentTeam, routedTo)
+    ? `Routed to ${routedTo} — ${proposal.why}`
+    : `Kept with ${routedTo} — ${proposal.why}`;
+}
+
+export function briefAdf(args: { hops: Hop[]; routedTo: Team; facts: Fact[]; kind: "ai" | "verbatim"; routing: string }) {
+  const { hops, routedTo: _routedTo, facts, kind, routing } = args;
   const heading = (text: string) => ({ type: "heading", attrs: { level: 3 }, content: [{ type: "text", text }] });
   const chain = hops.length ? [hops[0].from, ...hops.map((h) => h.to)].join(" → ") : "";
   const content: object[] = [heading(BRIEF_HEADER)];
   if (chain) content.push(toAdfParagraph(chain));
-  content.push(toAdfParagraph(`Routed to ${routedTo} — ${proposalWhy}`));
+  content.push(toAdfParagraph(routing));
   if (kind === "ai") {
     content.push(heading("Customer already answered (don't re-ask)"), toAdfParagraph("AI-extracted"));
   } else {
@@ -74,7 +100,7 @@ export function briefAdf(args: { hops: Hop[]; routedTo: Team; facts: Fact[]; kin
   }
   for (const f of facts) {
     const source = f.sourceId === "description" ? "description" : "comment";
-    content.push(toAdfParagraph(`${f.text} (${source} ${hhmm(f.at)})`));
+    content.push(toAdfParagraph(`${f.text} (${source} ${formatTime(f.at)})`));
   }
   return { version: 1, type: "doc", content };
 }
