@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getDashboard, seedProject, type PageDeps } from "./page.ts";
-import type { Intercept } from "../types.ts";
+import { getDashboard, seedProject, type PageDeps } from "./page";
+import type { Intercept } from "../types";
 
 const now = new Date("2026-12-04T00:00:00Z");
 const proposal = { team: null, keep: false, why: "", evidence: [] };

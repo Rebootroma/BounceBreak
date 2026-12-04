@@ -1,5 +1,5 @@
-import { TEAMS } from "../types.ts";
-import type { Hop, Team } from "../types.ts";
+import { TEAMS } from "../types";
+import type { Hop, Team } from "../types";
 
 type HopEvent = {
   changelog?: { id?: string; items?: Array<{ fieldId: string; from: string | null; to: string | null }> };

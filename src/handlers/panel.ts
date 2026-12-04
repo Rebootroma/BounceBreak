@@ -1,8 +1,8 @@
-import { briefAdf, customerInput } from "../bounce/brief.ts";
-import { extractFacts, type LlmDeps } from "../bounce/llm.ts";
-import { TEAMS, type Hop, type Intercept, type Team } from "../types.ts";
-import type { createStore } from "../store/records.ts";
-import type * as service from "../jira/service.ts";
+import { briefAdf, customerInput } from "../bounce/brief";
+import { extractFacts, type LlmDeps } from "../bounce/llm";
+import { TEAMS, type Hop, type Intercept, type Team } from "../types";
+import type { createStore } from "../store/records";
+import type * as service from "../jira/service";
 
 export type PanelDeps = {
   store: ReturnType<typeof createStore>;
@@ -80,8 +80,8 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps):
 export const panelHandler = async (req: any, ctx: any) => {
   const [{ default: Resolver }, { createStore, kvsAdapter }, jira, { chat }] = await Promise.all([
     import("@forge/resolver"),
-    import("../store/records.ts"),
-    import("../jira/service.ts"),
+    import("../store/records"),
+    import("../jira/service"),
     import("@forge/llm"),
   ]);
   const deps: PanelDeps = { store: createStore(kvsAdapter()), jira, chat, now: () => new Date() };

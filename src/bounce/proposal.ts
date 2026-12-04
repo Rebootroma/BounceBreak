@@ -1,4 +1,4 @@
-import type { Evidence, HistoryTicket, Hop, Proposal, Team } from "../types.ts";
+import type { Evidence, HistoryTicket, Hop, Proposal, Team } from "../types";
 
 const DAY_MS = 86400000;
 

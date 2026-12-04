@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractHop, hopId, normalizeTeam } from "./hops.ts";
+import { extractHop, hopId, normalizeTeam } from "./hops";
 
 const issue = { id: "10001", key: "HELP-1", fields: { updated: "2026-12-01T10:00:00.000Z" } };
 const ev = (from: string | null, to: string | null, extra: object = {}) => ({

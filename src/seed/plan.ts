@@ -1,4 +1,4 @@
-import type { Team } from "../types.ts";
+import type { Team } from "../types";
 
 export type SeedResolved = { summary: string; requestType: string; finalTeam: Team; description: string };
 export type SeedOpen = { summary: string; requestType: string; description: string; comments: string[] };

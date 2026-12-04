@@ -1,6 +1,6 @@
 import type { chat } from "@forge/llm";
-import { parseFacts, verbatimFacts } from "./brief.ts";
-import type { CustomerText, Fact } from "../types.ts";
+import { parseFacts, verbatimFacts } from "./brief";
+import type { CustomerText, Fact } from "../types";
 
 export type LlmDeps = { chat: typeof chat; timeoutMs: number };
 

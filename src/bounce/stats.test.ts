@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { computeStats, idleMinutes } from "./stats.ts";
-import type { Hop, Intercept } from "../types.ts";
+import { computeStats, idleMinutes } from "./stats";
+import type { Hop, Intercept } from "../types";
 
 const range = { from: new Date("2026-11-01T00:00:00Z"), to: new Date("2026-12-01T00:00:00Z") };
 const proposal = { team: null, keep: false, why: "", evidence: [] };

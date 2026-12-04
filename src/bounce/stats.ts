@@ -1,4 +1,4 @@
-import type { Hop, Intercept, Team } from "../types.ts";
+import type { Hop, Intercept, Team } from "../types";
 
 export type WorstPair = { a: Team; b: Team; count: number; issueKeys: string[] };
 export type Stats = {

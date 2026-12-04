@@ -5,8 +5,8 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "build": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types \"src/**/*.test.ts\""
+    "build": "tsc --noEmit -p tsconfig.json",
+    "test": "node --import ./scripts/ts-resolve.mjs --test --experimental-strip-types \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@forge/api": "^8.5.1",

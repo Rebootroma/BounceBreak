@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { customerInput, parseFacts, verbatimFacts, briefAdf } from "./brief.ts";
-import { extractFacts } from "./llm.ts";
-import type { CustomerText, Hop } from "../types.ts";
+import { customerInput, parseFacts, verbatimFacts, briefAdf } from "./brief";
+import { extractFacts } from "./llm";
+import type { CustomerText, Hop } from "../types";
 
 const issue = { description: "VPN fails on my laptop", created: "2026-12-01T09:00:00.000Z" };
 const comments = [

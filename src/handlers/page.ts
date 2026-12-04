@@ -1,6 +1,6 @@
-import { computeStats, type Stats } from "../bounce/stats.ts";
-import type { Intercept, Hop } from "../types.ts";
-import type { SeedResult } from "../seed/run.ts";
+import { computeStats, type Stats } from "../bounce/stats";
+import type { Intercept, Hop } from "../types";
+import type { SeedResult } from "../seed/run";
 
 export type PageDeps = {
   store: { listIntercepts(): Promise<Intercept[]>; listAllHops(): Promise<Hop[]> };
@@ -29,8 +29,8 @@ export function seedProject(projectKey: string, deps: PageDeps): Promise<SeedRes
 export const pageHandler = async (req: any, ctx: any) => {
   const [{ default: Resolver }, { createStore, kvsAdapter }, { runSeed, realSeedJira }] = await Promise.all([
     import("@forge/resolver"),
-    import("../store/records.ts"),
-    import("../seed/run.ts"),
+    import("../store/records"),
+    import("../seed/run"),
   ]);
   const deps: PageDeps = {
     store: createStore(kvsAdapter()),

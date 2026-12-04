@@ -1,6 +1,6 @@
-import { TEAMS, type Team } from "../types.ts";
-import type { Config } from "../store/records.ts";
-import { seedPlan } from "./plan.ts";
+import { TEAMS, type Team } from "../types";
+import type { Config } from "../store/records";
+import { seedPlan } from "./plan";
 
 export const SEED_LABEL = "bouncebreak-seed";
 
@@ -140,7 +140,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
 }
 
 export async function realSeedJira(): Promise<SeedJira> {
-  const s = await import("../jira/service.ts");
+  const s = await import("../jira/service");
   let rtIds: Map<string, string> | undefined; // request-type ids, fetched once per run (after type creation)
   return {
     isProjectAdmin: s.isProjectAdmin,

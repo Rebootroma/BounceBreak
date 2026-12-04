@@ -1,5 +1,5 @@
-import { normalizeTeam } from "../bounce/hops.ts";
-import type { HistoryTicket, Team } from "../types.ts";
+import { normalizeTeam } from "../bounce/hops";
+import type { HistoryTicket, Team } from "../types";
 
 export type RawIssue = { key: string; fields: Record<string, unknown> };
 

@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runSeed, SEED_LABEL, type SeedJira } from "./run.ts";
-import type { Config } from "../store/records.ts";
-import type { Team } from "../types.ts";
-import { seedPlan } from "./plan.ts";
+import { runSeed, SEED_LABEL, type SeedJira } from "./run";
+import type { Config } from "../store/records";
+import type { Team } from "../types";
+import { seedPlan } from "./plan";
 
 type Issue = { key: string; labels: Set<string>; team: Team | null; cat: string; comments: string[] };
 

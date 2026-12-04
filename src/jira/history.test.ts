@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mapHistoryIssues } from "./history.ts";
+import { mapHistoryIssues } from "./history";
 
 const RT = "customfield_10010";
 const F = "customfield_10100";

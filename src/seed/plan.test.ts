@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { seedPlan } from "./plan.ts";
+import { seedPlan } from "./plan";
 
 test("12 resolved and 3 open tickets, 3 request types", () => {
   const p = seedPlan();
