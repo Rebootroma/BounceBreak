@@ -30,7 +30,7 @@ export type SeedJira = {
 
 export type SeedResult = { created: number; reused: number; warnings: string[] };
 
-/** Forge asUser() without consent throws this; it must reach the runtime so the user is prompted. */
+/** Forge auth errors (consent required) must reach the runtime rather than be swallowed. */
 export const isAuthError = (e: unknown): boolean => {
   const x = e as { message?: unknown; name?: unknown; code?: unknown } | null;
   return /authentication required/i.test(String(x?.message ?? "")) || [x?.name, x?.code].some((v) => /NEEDS_AUTHENTICATION/i.test(String(v ?? "")));
@@ -187,11 +187,11 @@ export function requestTypeResolver(fetchMap: (sd: string) => Promise<Map<string
   return (sd: string) => (p ??= fetchMap(sd));
 }
 
-export async function realSeedJira(): Promise<SeedJira> {
+export async function realSeedJira(accountId: string): Promise<SeedJira> {
   const s = await import("../jira/service");
   const resolveRt = requestTypeResolver(s.requestTypeMap);
   return {
-    isProjectAdmin: s.isProjectAdmin,
+    isProjectAdmin: (k) => s.isProjectAdmin(k, accountId),
     getFieldMode: s.getSeedFieldMode,
     ensureField: s.ensureOwningTeamField,
     ensureFieldOnScreens: s.ensureFieldOnScreens,

@@ -10,7 +10,6 @@ const icpt = (issueKey: string, extra: Partial<Intercept> = {}): Intercept => ({
 });
 const deps = (intercepts: Intercept[]): PageDeps => ({
   store: { listIntercepts: async () => intercepts, listAllHops: async () => [] },
-  probeUser: async () => {},
   seed: async () => ({ created: 1, reused: 2, warnings: [] }),
   now: () => now,
 });
@@ -33,11 +32,9 @@ test("getDashboard uses last 30 days", async () => {
   assert.equal(d.caught, 1);
 });
 
-test("seedProject delegates to seed", async () => {
-  assert.deepEqual(await seedProject("HELP", deps([])), { created: 1, reused: 2, warnings: [] });
-});
-
-test("seedProject rejects with the auth error from the probe", async () => {
-  const d = { ...deps([]), probeUser: async () => { throw new Error("Authentication Required"); } };
-  await assert.rejects(seedProject("HELP", d), /Authentication Required/);
+test("seedProject delegates to seed and passes accountId through", async () => {
+  const calls: Array<[string, string]> = [];
+  const d = { ...deps([]), seed: async (k: string, a: string) => { calls.push([k, a]); return { created: 1, reused: 2, warnings: [] }; } };
+  assert.deepEqual(await seedProject("HELP", "acct-1", d), { created: 1, reused: 2, warnings: [] });
+  assert.deepEqual(calls, [["HELP", "acct-1"]]);
 });

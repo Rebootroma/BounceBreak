@@ -97,11 +97,6 @@ export async function findOwningTeamFieldId(mode: "forge" | "select" = "forge"):
 
 type Comment = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
 
-/** Lets a missing-consent error escape so Forge prompts the user. */
-export async function probeUser(): Promise<void> {
-  await api.asUser().requestJira(route`/rest/api/3/myself`);
-}
-
 export async function getComments(issueKey: string): Promise<Comment[]> {
   const res = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment?limit=100`);
   if (res.status === 404) {
@@ -174,7 +169,6 @@ export async function postInternalComment(issueKey: string, adf: object): Promis
 
 // ---- Seed I/O (used by src/seed/run.ts) ----
 
-const asUser = () => api.asUser();
 const JSON_HEADERS = { "Content-Type": "application/json", Accept: "application/json" };
 const SEED_LABEL = "bouncebreak-seed";
 const paragraphAdf = (text: string) => ({
@@ -183,14 +177,25 @@ const paragraphAdf = (text: string) => ({
   content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 });
 
-export async function isProjectAdmin(projectKey: string): Promise<boolean> {
-  const res = await asUser().requestJira(
-    route`/rest/api/3/mypermissions?permissions=ADMINISTER_PROJECTS&projectKey=${projectKey}`,
-  );
+/** Checks (asApp) whether accountId holds ADMINISTER_PROJECTS on the project. Fails closed on empty accountId. */
+export async function isProjectAdmin(projectKey: string, accountId: string): Promise<boolean> {
+  if (!accountId) return false;
+  const pRes = await asApp().requestJira(route`/rest/api/3/project/${projectKey}`);
+  const projectId = Number(((await jsonOrThrow(pRes, "get project")) as { id: string }).id);
+  const res = await asApp().requestJira(route`/rest/api/3/permissions/check`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      accountId,
+      projectPermissions: [{ permissions: ["ADMINISTER_PROJECTS"], projects: [projectId] }],
+    }),
+  });
   const data = (await jsonOrThrow(res, "check permissions")) as {
-    permissions?: { ADMINISTER_PROJECTS?: { havePermission?: boolean } };
+    projectPermissions?: Array<{ permission?: string; projects?: number[] }>;
   };
-  return Boolean(data.permissions?.ADMINISTER_PROJECTS?.havePermission);
+  return Boolean(
+    data.projectPermissions?.some((pp) => pp.permission === "ADMINISTER_PROJECTS" && pp.projects?.includes(projectId)),
+  );
 }
 
 export async function getSeedFieldMode(): Promise<"forge" | "select"> {
@@ -209,7 +214,7 @@ export async function ensureOwningTeamField(mode: "forge" | "select", options: r
   }
   let id = existing;
   if (!id) {
-    const res = await asUser().requestJira(route`/rest/api/3/field`, {
+    const res = await asApp().requestJira(route`/rest/api/3/field`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify({
@@ -221,16 +226,16 @@ export async function ensureOwningTeamField(mode: "forge" | "select", options: r
     });
     id = ((await jsonOrThrow(res, "create field")) as { id: string }).id;
   }
-  const ctxRes = await asUser().requestJira(route`/rest/api/3/field/${id}/context`);
+  const ctxRes = await asApp().requestJira(route`/rest/api/3/field/${id}/context`);
   const ctx = ((await jsonOrThrow(ctxRes, "list field contexts")) as { values?: Array<{ id: string }> }).values?.[0]?.id;
   if (!ctx) throw new Error("Owning team field has no context");
-  const optRes = await asUser().requestJira(route`/rest/api/3/field/${id}/context/${ctx}/option`);
+  const optRes = await asApp().requestJira(route`/rest/api/3/field/${id}/context/${ctx}/option`);
   const have = new Set(
     ((await jsonOrThrow(optRes, "list options")) as { values?: Array<{ value: string }> }).values?.map((o) => o.value),
   );
   const missing = options.filter((o) => !have.has(o));
   if (missing.length) {
-    const res = await asUser().requestJira(route`/rest/api/3/field/${id}/context/${ctx}/option`, {
+    const res = await asApp().requestJira(route`/rest/api/3/field/${id}/context/${ctx}/option`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify({ options: missing.map((value) => ({ value })) }),
@@ -242,14 +247,14 @@ export async function ensureOwningTeamField(mode: "forge" | "select", options: r
 }
 
 export async function ensureFieldOnScreens(projectKey: string, fieldId: string): Promise<void> {
-  const pRes = await asUser().requestJira(route`/rest/api/3/project/${projectKey}`);
+  const pRes = await asApp().requestJira(route`/rest/api/3/project/${projectKey}`);
   const { id: projectId } = (await jsonOrThrow(pRes, "get project")) as { id: string };
-  const itssRes = await asUser().requestJira(route`/rest/api/3/issuetypescreenscheme/project?projectId=${projectId}`);
+  const itssRes = await asApp().requestJira(route`/rest/api/3/issuetypescreenscheme/project?projectId=${projectId}`);
   const itss = ((await jsonOrThrow(itssRes, "get issue type screen scheme")) as {
     values?: Array<{ issueTypeScreenScheme?: { id: string } }>;
   }).values?.[0]?.issueTypeScreenScheme?.id;
   if (!itss) return;
-  const mapRes = await asUser().requestJira(route`/rest/api/3/issuetypescreenscheme/mapping?issueTypeScreenSchemeId=${itss}`);
+  const mapRes = await asApp().requestJira(route`/rest/api/3/issuetypescreenscheme/mapping?issueTypeScreenSchemeId=${itss}`);
   const schemeIds = [
     ...new Set(
       ((await jsonOrThrow(mapRes, "get screen scheme mappings")) as { values?: Array<{ screenSchemeId: string }> }).values?.map(
@@ -259,23 +264,23 @@ export async function ensureFieldOnScreens(projectKey: string, fieldId: string):
   ];
   const screenIds = new Set<number>();
   for (const sid of schemeIds) {
-    const res = await asUser().requestJira(route`/rest/api/3/screenscheme?id=${sid}`);
+    const res = await asApp().requestJira(route`/rest/api/3/screenscheme?id=${sid}`);
     const vals = ((await jsonOrThrow(res, "get screen scheme")) as {
       values?: Array<{ screens?: Record<string, number | undefined> }>;
     }).values;
     for (const v of vals ?? []) for (const n of Object.values(v.screens ?? {})) if (n) screenIds.add(n);
   }
   for (const screenId of screenIds) {
-    const tabsRes = await asUser().requestJira(route`/rest/api/3/screens/${screenId}/tabs`);
+    const tabsRes = await asApp().requestJira(route`/rest/api/3/screens/${screenId}/tabs`);
     const tabs = (await jsonOrThrow(tabsRes, "get screen tabs")) as Array<{ id: number }>;
     let present = false;
     for (const tab of tabs) {
-      const fRes = await asUser().requestJira(route`/rest/api/3/screens/${screenId}/tabs/${tab.id}/fields`);
+      const fRes = await asApp().requestJira(route`/rest/api/3/screens/${screenId}/tabs/${tab.id}/fields`);
       const fields = (await jsonOrThrow(fRes, "get tab fields")) as Array<{ id: string }>;
       if (fields.some((f) => f.id === fieldId)) present = true;
     }
     if (present || !tabs.length) continue;
-    const add = await asUser().requestJira(route`/rest/api/3/screens/${screenId}/tabs/${tabs[0].id}/fields`, {
+    const add = await asApp().requestJira(route`/rest/api/3/screens/${screenId}/tabs/${tabs[0].id}/fields`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify({ fieldId }),
@@ -285,13 +290,13 @@ export async function ensureFieldOnScreens(projectKey: string, fieldId: string):
 }
 
 export async function getServiceDeskId(projectKey: string): Promise<string | null> {
-  const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk`);
+  const res = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk`);
   const data = (await jsonOrThrow(res, "list service desks")) as { values?: Array<{ id: string; projectKey: string }> };
   return data.values?.find((d) => d.projectKey === projectKey)?.id ?? null;
 }
 
 export async function requestTypeMap(serviceDeskId: string): Promise<Map<string, string>> {
-  const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
+  const res = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
   const data = (await jsonOrThrow(res, "list request types")) as { values?: Array<{ id: string; name: string }> };
   return new Map((data.values ?? []).map((r) => [r.name, r.id]));
 }
@@ -301,12 +306,12 @@ export async function listRequestTypeNames(serviceDeskId: string): Promise<strin
 }
 
 export async function createRequestType(serviceDeskId: string, name: string): Promise<void> {
-  const tRes = await asUser().requestJira(route`/rest/api/3/project/${(await projectKeyFor(serviceDeskId)) ?? ""}`);
+  const tRes = await asApp().requestJira(route`/rest/api/3/project/${(await projectKeyFor(serviceDeskId)) ?? ""}`);
   const types = ((await jsonOrThrow(tRes, "get project")) as { issueTypes?: Array<{ id: string; name: string; subtask: boolean }> }).issueTypes ?? [];
   const usable = types.filter((t) => !t.subtask);
   const issueTypeId = (usable.find((t) => /service request/i.test(t.name) && !/approval/i.test(t.name)) ?? usable[0])?.id;
   // Live-verified: groupIds makes the API reject the payload; the endpoint needs the experimental opt-in header.
-  const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype`, {
+  const res = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype`, {
     method: "POST",
     headers: { ...JSON_HEADERS, "X-ExperimentalApi": "opt-in" },
     body: JSON.stringify({ name, description: name, issueTypeId }),
@@ -315,7 +320,7 @@ export async function createRequestType(serviceDeskId: string, name: string): Pr
 }
 
 async function projectKeyFor(serviceDeskId: string): Promise<string | null> {
-  const res = await asUser().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}`);
+  const res = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}`);
   return ((await jsonOrThrow(res, "get service desk")) as { projectKey?: string }).projectKey ?? null;
 }
 
@@ -343,7 +348,7 @@ export async function createSeedRequest(
 ): Promise<string> {
   const rtId = (rtIds ?? (await requestTypeMap(serviceDeskId))).get(requestType);
   if (rtId) {
-    const res = await asUser().requestJira(route`/rest/servicedeskapi/request`, {
+    const res = await asApp().requestJira(route`/rest/servicedeskapi/request`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify({
@@ -356,11 +361,11 @@ export async function createSeedRequest(
   }
   // Fallback when request types could not be created: plain issue on the first non-subtask issue type.
   const projectKey = await projectKeyFor(serviceDeskId);
-  const pRes = await asUser().requestJira(route`/rest/api/3/project/${projectKey ?? ""}`);
+  const pRes = await asApp().requestJira(route`/rest/api/3/project/${projectKey ?? ""}`);
   const issueTypeId = ((await jsonOrThrow(pRes, "get project")) as { issueTypes?: Array<{ id: string; subtask: boolean }> }).issueTypes?.find(
     (t) => !t.subtask,
   )?.id;
-  const res = await asUser().requestJira(route`/rest/api/3/issue`, {
+  const res = await asApp().requestJira(route`/rest/api/3/issue`, {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify({
@@ -396,7 +401,7 @@ export async function resolveSeedIssue(issueKey: string): Promise<boolean> {
 }
 
 export async function addPublicComment(issueKey: string, body: string): Promise<void> {
-  const res = await asUser().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment`, {
+  const res = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment`, {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify({ body, public: true }),
