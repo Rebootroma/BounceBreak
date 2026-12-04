@@ -308,15 +308,15 @@ export async function listRequestTypes(serviceDeskId: string): Promise<Array<{ i
   const res = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
   const data = (await jsonOrThrow(res, "list request types")) as { values?: Array<{ id: string; name: string }> };
   const all = (data.values ?? []).map((r) => ({ id: String(r.id), name: r.name }));
-  // Only types whose required fields are all ones the seed fills; a failed field lookup excludes the type.
+  // Only types with summary and description fields and no other required field; a failed field lookup excludes the type.
   const checked = await Promise.all(
     all.map(async (rt) => {
       try {
         const fr = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${rt.id}/field`);
         if (!fr.ok) return null;
         const fd = (await fr.json()) as { requestTypeFields?: Array<{ fieldId: string; required?: boolean }> };
-        const required = (fd.requestTypeFields ?? []).filter((f) => f.required).map((f) => f.fieldId);
-        return seedableRequestType(required) ? rt : null;
+        const fields = (fd.requestTypeFields ?? []).map((f) => ({ fieldId: f.fieldId, required: Boolean(f.required) }));
+        return seedableRequestType(fields) ? rt : null;
       } catch {
         return null;
       }

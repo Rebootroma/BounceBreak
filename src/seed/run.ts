@@ -64,9 +64,10 @@ const KEYWORDS: Record<string, RegExp> = {
   "Account unlock": /account|password|login/i,
 };
 
-/** A request type is seedable when every required field is one the seed fills (summary, description). */
-export function seedableRequestType(requiredFieldIds: string[]): boolean {
-  return requiredFieldIds.every((f) => f === "summary" || f === "description");
+/** Seedable only when the type has summary and description fields and nothing else is required. */
+export function seedableRequestType(fields: Array<{ fieldId: string; required: boolean }>): boolean {
+  const ids = new Set(fields.map((f) => f.fieldId));
+  return ids.has("summary") && ids.has("description") && fields.every((f) => !f.required || f.fieldId === "summary" || f.fieldId === "description");
 }
 
 /** Maps logical seed request types onto the desk's existing ones (apps cannot create request types). Each existing type is used once. */
