@@ -1,0 +1,36 @@
+import { normalizeTeam } from "../bounce/hops.ts";
+import type { HistoryTicket, Team } from "../types.ts";
+
+export type RawIssue = { key: string; fields: Record<string, unknown> };
+
+export const teamOf = (v: unknown): Team | null => {
+  if (typeof v === "string") return normalizeTeam(v);
+  if (v && typeof v === "object" && typeof (v as { value?: unknown }).value === "string") {
+    return normalizeTeam((v as { value: string }).value);
+  }
+  return null;
+};
+
+export function mapHistoryIssues(
+  issues: RawIssue[],
+  fieldId: string,
+  requestTypeFieldId: string | null,
+): HistoryTicket[] {
+  const out: HistoryTicket[] = [];
+  for (const i of issues) {
+    const finalTeam = teamOf(i.fields[fieldId]);
+    const resolvedAt = i.fields.resolutiondate;
+    if (!finalTeam || typeof resolvedAt !== "string") continue;
+    const rt = requestTypeFieldId
+      ? (i.fields[requestTypeFieldId] as { requestType?: { name?: unknown } } | null | undefined)?.requestType?.name
+      : undefined;
+    out.push({
+      issueKey: i.key,
+      requestType: typeof rt === "string" ? rt : null,
+      issueType: (i.fields.issuetype as { name?: string } | undefined)?.name ?? "",
+      finalTeam,
+      resolvedAt,
+    });
+  }
+  return out;
+}
