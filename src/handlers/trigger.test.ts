@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handleIssueUpdated } from "./trigger.ts";
-import { createStore, type Kv } from "../store/records.ts";
-import type { Intercept } from "../types.ts";
+import { handleIssueUpdated } from "./trigger";
+import { createStore, type Kv } from "../store/records";
+import type { Intercept } from "../types";
 
 function fakeKv(): Kv {
   const m = new Map<string, unknown>();

@@ -1,5 +1,5 @@
-import { toAdfParagraph } from "../jira/rest.ts";
-import type { CustomerText, Fact, Hop, Team } from "../types.ts";
+import { toAdfParagraph } from "../jira/rest";
+import type { CustomerText, Fact, Hop, Team } from "../types";
 
 const MAX_FACTS = 6;
 const MAX_TEXT = 200;

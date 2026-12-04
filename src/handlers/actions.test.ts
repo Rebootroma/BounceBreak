@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { listBounces, teamPairStats, getIntercept, createExceptionBrief, markdownToStorage, type ActionDeps } from "./actions.ts";
-import type { Hop, Intercept } from "../types.ts";
+import { listBounces, teamPairStats, getIntercept, createExceptionBrief, markdownToStorage, type ActionDeps } from "./actions";
+import type { Hop, Intercept } from "../types";
 
 const NOW = new Date("2026-12-04T00:00:00Z");
 const proposal = { team: "Identity", keep: false, why: "Past tickets went to Identity", evidence: [{ issueKey: "HD-9", team: "Identity", resolvedAt: "2026-11-01T00:00:00Z" }] };

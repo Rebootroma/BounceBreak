@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { proposeOwner } from "./proposal.ts";
-import type { HistoryTicket, Hop } from "../types.ts";
+import { proposeOwner } from "./proposal";
+import type { HistoryTicket, Hop } from "../types";
 
 const now = new Date("2026-12-04T00:00:00.000Z");
 const day = (d: number) => new Date(now.getTime() - d * 86400000).toISOString();

@@ -1,5 +1,5 @@
-import { idleMinutes, type Stats } from "./stats.ts";
-import type { Hop, Intercept } from "../types.ts";
+import { idleMinutes, type Stats } from "./stats";
+import type { Hop, Intercept } from "../types";
 
 const list = (keys: string[]) => (keys.length ? keys.join(", ") : "None");
 

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decide, formatDuration, getPanelState, type PanelDeps } from "./panel.ts";
-import { createStore, type Kv } from "../store/records.ts";
-import type { Intercept } from "../types.ts";
+import { decide, formatDuration, getPanelState, type PanelDeps } from "./panel";
+import { createStore, type Kv } from "../store/records";
+import type { Intercept } from "../types";
 
 function fakeKv(): Kv {
   const m = new Map<string, unknown>();

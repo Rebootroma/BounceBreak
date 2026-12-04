@@ -1,7 +1,7 @@
-import { extractHop } from "../bounce/hops.ts";
-import { proposeOwner } from "../bounce/proposal.ts";
-import type { createStore } from "../store/records.ts";
-import type * as service from "../jira/service.ts";
+import { extractHop } from "../bounce/hops";
+import { proposeOwner } from "../bounce/proposal";
+import type { createStore } from "../store/records";
+import type * as service from "../jira/service";
 
 export type TriggerDeps = {
   store: ReturnType<typeof createStore>;
@@ -63,8 +63,8 @@ export async function handleIssueUpdated(event: Event, deps: TriggerDeps): Promi
 
 export const handle = async (event: Event): Promise<TriggerResult> => {
   const [{ createStore, kvsAdapter }, jira] = await Promise.all([
-    import("../store/records.ts"),
-    import("../jira/service.ts"),
+    import("../store/records"),
+    import("../jira/service"),
   ]);
   return handleIssueUpdated(event, { store: createStore(kvsAdapter()), jira, now: () => new Date() });
 };

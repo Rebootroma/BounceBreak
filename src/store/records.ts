@@ -1,4 +1,4 @@
-import type { Hop, Intercept } from "../types.ts";
+import type { Hop, Intercept } from "../types";
 
 export type Kv = {
   get<T>(k: string): Promise<T | undefined>;

@@ -1,8 +1,8 @@
 import api, { route } from "@forge/api";
-import { jsonOrThrow } from "./rest.ts";
-import { mapHistoryIssues, teamOf, type RawIssue } from "./history.ts";
-import { createStore, kvsAdapter, type Config } from "../store/records.ts";
-import type { HistoryTicket, Team } from "../types.ts";
+import { jsonOrThrow } from "./rest";
+import { mapHistoryIssues, teamOf, type RawIssue } from "./history";
+import { createStore, kvsAdapter, type Config } from "../store/records";
+import type { HistoryTicket, Team } from "../types";
 
 type IssueContext = {
   requestType: string | null;

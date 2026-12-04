@@ -1,7 +1,7 @@
-import { computeStats } from "../bounce/stats.ts";
-import { chainOf, exceptionBriefMarkdown, summaryLines, worstPairLine } from "../bounce/exception-brief.ts";
-import { toAdfParagraph } from "../jira/rest.ts";
-import type { Hop, Intercept } from "../types.ts";
+import { computeStats } from "../bounce/stats";
+import { chainOf, exceptionBriefMarkdown, summaryLines, worstPairLine } from "../bounce/exception-brief";
+import { toAdfParagraph } from "../jira/rest";
+import type { Hop, Intercept } from "../types";
 
 export type ActionDeps = {
   store: { listIntercepts(): Promise<Intercept[]>; listAllHops(): Promise<Hop[]>; getIntercept(k: string): Promise<Intercept | undefined> };
@@ -131,7 +131,7 @@ export async function createExceptionBrief(
 
 // Forge wiring: lazy imports so Node tests never load @forge/*. Rovo passes inputs as top-level payload properties.
 async function realDeps(): Promise<ActionDeps> {
-  const [{ createStore, kvsAdapter }, jira] = await Promise.all([import("../store/records.ts"), import("../jira/service.ts")]);
+  const [{ createStore, kvsAdapter }, jira] = await Promise.all([import("../store/records"), import("../jira/service")]);
   return { store: createStore(kvsAdapter()), now: () => new Date(), jira };
 }
 const wire = <T>(fn: (input: T, deps: ActionDeps) => Promise<string>) =>
