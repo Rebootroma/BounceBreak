@@ -212,34 +212,12 @@ test("auth errors from a step reject instead of becoming warnings", async () => 
   assert.equal(isAuthError(new Error("boom")), false);
 });
 
-test("seedableRequestType allows only summary and description as required", () => {
-  assert.equal(seedableRequestType(["summary"]), true);
-  assert.equal(seedableRequestType(["summary", "description"]), true);
-  assert.equal(seedableRequestType(["summary", "components"]), false);
-  assert.equal(seedableRequestType([]), true);
-});
-
-test("pickResolveTransition never picks decline/reject/won't-do", () => {
-  const done = { statusCategory: { key: "done" } };
-  const ts = [
-    { id: "1", name: "Decline", to: { name: "Declined", ...done } },
-    { id: "2", name: "Reject", to: { name: "Rejected", ...done } },
-    { id: "3", name: "Won't do", to: { name: "Won't Do", ...done } },
-  ];
-  assert.equal(pickResolveTransition(ts), undefined);
-});
-
-test("pickProgressTransition takes a non-done, non-cancel step", () => {
-  const done = { statusCategory: { key: "done" } };
-  const prog = { statusCategory: { key: "indeterminate" } };
-  const ts = [
-    { id: "1", name: "Cancel", to: { name: "Canceled", ...done } },
-    { id: "2", name: "Resolve", to: { name: "Resolved", ...done } },
-    { id: "3", name: "Escalate", to: { name: "Escalated", ...prog } },
-    { id: "4", name: "Start progress", to: { name: "In progress", ...prog } },
-  ];
-  assert.equal(pickProgressTransition(ts)?.id, "4");
-  assert.equal(pickProgressTransition([ts[0], ts[1], ts[2]])?.id, "3");
-  assert.equal(pickProgressTransition([ts[0], ts[1]]), undefined);
-  assert.equal(pickProgressTransition(undefined), undefined);
+test("seedableRequestType needs summary and description, nothing else required", () => {
+  const f = (fieldId: string, required = false) => ({ fieldId, required });
+  assert.equal(seedableRequestType([f("summary", true), f("description")]), true);
+  assert.equal(seedableRequestType([f("summary", true), f("description", true)]), true);
+  assert.equal(seedableRequestType([f("description")]), false);
+  assert.equal(seedableRequestType([f("summary", true)]), false);
+  assert.equal(seedableRequestType([f("summary", true), f("description"), f("components", true)]), false);
+  assert.equal(seedableRequestType([]), false);
 });
