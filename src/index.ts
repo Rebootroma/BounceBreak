@@ -1,1 +1,1 @@
-export { panelHandler } from "./resolvers/panel";
+export {};
