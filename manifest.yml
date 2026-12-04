@@ -19,6 +19,82 @@ modules:
       resolver:
         function: page-resolver
       render: native
+  rovo:agent:
+    - key: bounce-desk
+      name: Bounce Desk
+      description: Answers service desk managers' questions about tickets bouncing between teams.
+      prompt: |
+        You are Bounce Desk, a service desk manager's assistant for BounceBreak.
+        Rules:
+        - Use only the output of your actions. Do not use outside knowledge.
+        - Cite issue keys for every number you state.
+        - If an action reports no data, say "No data" plainly.
+        - Never invent tickets or issue keys.
+        - Call create-exception-brief only after the user confirms where to post (a Confluence space key or an issue key).
+      conversationStarters:
+        - Which tickets bounced this week?
+        - Which team pair bounces most?
+        - Draft the monthly SLA exception brief.
+      actions:
+        - list-bounces
+        - team-pair-stats
+        - get-intercept
+        - create-exception-brief
+  action:
+    - key: list-bounces
+      name: List bounces
+      function: list-bounces-fn
+      actionVerb: GET
+      description: Lists tickets that bounced between teams, with each ticket's handoff chain and state.
+      inputs:
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look. Default 7, maximum 365.
+    - key: team-pair-stats
+      name: Team pair stats
+      function: team-pair-stats-fn
+      actionVerb: GET
+      description: Returns bounce counts and the team pair that bounces most, with issue keys.
+      inputs:
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look. Default 30, maximum 365.
+    - key: get-intercept
+      name: Get intercept
+      function: get-intercept-fn
+      actionVerb: GET
+      description: Shows one intercepted ticket, its handoff chain, proposed team, reason, state and evidence tickets.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The issue key, for example HELP-12.
+    - key: create-exception-brief
+      name: Create exception brief
+      function: brief-fn
+      actionVerb: CREATE
+      description: Writes the SLA exception brief to a Confluence space, or as an internal comment on an issue. Only call after the user confirms where to post.
+      inputs:
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to cover. Default 30, maximum 365.
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: false
+          description: Confluence space key to create the page in.
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Issue key to post the brief on as an internal comment.
   function:
     - key: trigger-handler
       handler: handlers/trigger.handle
@@ -26,6 +102,14 @@ modules:
       handler: index.panelHandler
     - key: page-resolver
       handler: index.pageHandler
+    - key: list-bounces-fn
+      handler: index.listBouncesHandler
+    - key: team-pair-stats-fn
+      handler: index.teamPairStatsHandler
+    - key: get-intercept-fn
+      handler: index.getInterceptHandler
+    - key: brief-fn
+      handler: index.createExceptionBriefHandler
   llm:
     - key: bouncebreak-llm
       model:
@@ -68,3 +152,5 @@ permissions:
     - read:confluence-content.summary
     - write:confluence-content
     - read:confluence-space.summary
+    - write:page:confluence
+    - read:space:confluence

@@ -401,3 +401,24 @@ export async function getSeedIssueState(
 export async function listSeedCommentBodies(issueKey: string): Promise<string[]> {
   return (await getComments(issueKey)).map((c) => c.text);
 }
+
+// ---- Confluence (Bounce Desk exception brief) ----
+
+export async function findSpaceId(spaceKey: string): Promise<string | null> {
+  const res = await asApp().requestConfluence(route`/wiki/api/v2/spaces?keys=${spaceKey}`, {
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { results?: Array<{ id: string }> };
+  return data.results?.[0]?.id ?? null;
+}
+
+export async function createConfluencePage(spaceId: string, title: string, storageXhtml: string): Promise<string> {
+  const res = await asApp().requestConfluence(route`/wiki/api/v2/pages`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ spaceId, status: "current", title, body: { representation: "storage", value: storageXhtml } }),
+  });
+  const page = (await jsonOrThrow(res, "create confluence page")) as { _links?: { base?: string; webui?: string }; id?: string };
+  return `${page._links?.base ?? ""}${page._links?.webui ?? ""}` || String(page.id ?? "");
+}
