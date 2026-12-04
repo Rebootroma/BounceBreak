@@ -23,6 +23,9 @@ export type SeedJira = {
   resolveIssue(issueKey: string): Promise<boolean>;
   addPublicComment(issueKey: string, body: string): Promise<void>;
   saveConfig(c: Config): Promise<void>;
+  /** Optional time budget: stop starting new tickets once now() - start >= deadlineMs. */
+  now?: () => number;
+  deadlineMs?: number;
 };
 
 export type SeedResult = { created: number; reused: number; warnings: string[] };
@@ -33,6 +36,18 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
   if (!(await jira.isProjectAdmin(projectKey))) throw new Error("Project admin required to seed");
   const sd = await jira.getServiceDeskId(projectKey);
   if (!sd) throw new Error("Not a JSM service project");
+
+  const clock = jira.now ?? Date.now;
+  const start = clock();
+  let partial = false;
+  const outOfTime = () => {
+    if (partial) return true;
+    if (jira.deadlineMs !== undefined && clock() - start >= jira.deadlineMs) {
+      partial = true;
+      return true;
+    }
+    return false;
+  };
 
   const plan = seedPlan();
   const warnings: string[] = [];
@@ -82,6 +97,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
   };
 
   for (const t of plan.resolved) {
+    if (outOfTime()) break;
     const key = await ensureTicket(t);
     if (!key) continue;
     let state: { labels: string[]; team: Team | null; statusCategory: string | null } | null = null;
@@ -102,6 +118,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
   }
 
   for (const t of plan.open) {
+    if (outOfTime()) break;
     const key = await ensureTicket(t);
     if (!key) continue;
     let labels: string[] | null = null;
@@ -118,6 +135,7 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
     }
   }
 
+  if (partial) warnings.push("Seed partial — click Seed demo again to continue");
   return { created, reused, warnings };
 }
 

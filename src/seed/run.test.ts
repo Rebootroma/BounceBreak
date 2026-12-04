@@ -124,3 +124,18 @@ test("(c) transition failure warns and remaining tickets still processed", async
   assert.equal(calls.resolve.length, 11);
   assert.equal(calls.comment.length, 7);
 });
+
+test("deadline stops processing tickets with a warning; rerun completes", async () => {
+  let t = 0;
+  const { jira, issues } = fake({ now: () => t, deadlineMs: 100 });
+  const base = jira.createRequest;
+  jira.createRequest = async (...a) => { const k = await base(...a); t += 40; return k; };
+  const first = await runSeed("D", jira);
+  assert.ok(first.warnings.includes("Seed partial — click Seed demo again to continue"));
+  assert.ok(issues.size > 0 && issues.size < 15);
+  const done = issues.size;
+  const second = await runSeed("D", { ...jira, now: undefined, deadlineMs: undefined });
+  assert.equal(second.reused, done);
+  assert.equal(issues.size, 15);
+  assert.ok(!second.warnings.some((w) => /Seed partial/.test(w)));
+});

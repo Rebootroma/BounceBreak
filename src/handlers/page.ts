@@ -34,7 +34,7 @@ export const pageHandler = async (req: any, ctx: any) => {
   ]);
   const deps: PageDeps = {
     store: createStore(kvsAdapter()),
-    seed: async (key) => runSeed(key, await realSeedJira()),
+    seed: async (key) => runSeed(key, { ...(await realSeedJira()), deadlineMs: 20000 }),
     now: () => new Date(),
   };
   const resolver = new Resolver();
