@@ -46,8 +46,6 @@ export function pickResolveTransition<T extends RawTransition>(transitions: read
   );
 }
 
-const statusOf = (e: unknown) => /\((\d{3})\)/.exec(msgOf(e))?.[1] ?? "";
-
 /** Runs `worker` over `items` with at most `limit` in flight; `canStart` is checked before each item. */
 async function pool<T>(items: readonly T[], limit: number, canStart: () => boolean, worker: (item: T) => Promise<void>) {
   let next = 0;
@@ -98,10 +96,10 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
       await jira.createRequestType(sd, name);
       created++;
     } catch (e) {
-      refused = statusOf(e);
+      refused ??= `${name}: ${msgOf(e).slice(0, 200)}`;
     }
   }
-  if (refused !== null) warnings.push(`Request types not created${refused ? ` (${refused})` : ""} — seed uses issue type history`);
+  if (refused !== null) warnings.push(`Request types not created — ${refused} — seed uses issue type history`);
 
   // Finds or creates the ticket; null when creation failed (warning already recorded).
   const ensureTicket = async (t: { summary: string; requestType: string; description: string }) => {
