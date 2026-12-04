@@ -4,13 +4,26 @@ modules:
       function: trigger-handler
       events:
         - avi:jira:updated:issue
+  jira:issuePanel:
+    - key: bouncebreak-panel
+      title: BounceBreak
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: panel
+      resolver:
+        function: panel-resolver
+      render: native
   function:
     - key: trigger-handler
       handler: handlers/trigger.handle
+    - key: panel-resolver
+      handler: index.panelHandler
   llm:
     - key: bouncebreak-llm
       model:
         - claude
+resources:
+  - key: panel
+    path: src/frontend/panel.jsx
 app:
   runtime:
     name: nodejs22.x

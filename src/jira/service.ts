@@ -93,3 +93,61 @@ export async function findOwningTeamFieldId(mode: "forge" | "select" = "forge"):
   await store.setConfig({ fieldId: match.id, fieldMode: mode });
   return match.id;
 }
+
+type Comment = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
+
+export async function getComments(issueKey: string): Promise<Comment[]> {
+  const res = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment?limit=100`);
+  const data = (await jsonOrThrow(res, "get comments")) as {
+    values?: Array<{ id: string; created?: { iso8601?: string }; public: boolean; author?: { accountId?: string }; body?: string }>;
+  };
+  return (data.values ?? []).map((c) => ({
+    id: String(c.id),
+    created: c.created?.iso8601 ?? "",
+    public: Boolean(c.public),
+    authorAccountId: c.author?.accountId ?? "",
+    text: c.body ?? "",
+  }));
+}
+
+export async function getAppAccountId(): Promise<string | null> {
+  const store = createStore(kvsAdapter());
+  const cached = ((await store.getConfig()) as Config & { appAccountId?: string }).appAccountId;
+  if (cached) return cached;
+  const res = await asApp().requestJira(route`/rest/api/3/myself`);
+  const me = (await jsonOrThrow(res, "get app account")) as { accountId?: string };
+  if (!me.accountId) return null;
+  await store.setConfig({ appAccountId: me.accountId } as Config);
+  return me.accountId;
+}
+
+export async function setOwningTeam(issueKey: string, fieldId: string, team: Team): Promise<void> {
+  const cfg = await createStore(kvsAdapter()).getConfig();
+  const headers = { "Content-Type": "application/json", Accept: "application/json" };
+  if ((cfg.fieldMode ?? "forge") === "select") {
+    const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ fields: { [fieldId]: { value: team } } }),
+    });
+    if (!res.ok) await jsonOrThrow(res, "set owning team");
+    return;
+  }
+  const idRes = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary`);
+  const { id } = (await jsonOrThrow(idRes, "get issue id")) as { id: string };
+  const res = await asApp().requestJira(route`/rest/api/3/app/field/${fieldId}/value`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ updates: [{ issueIds: [Number(id)], value: team }] }),
+  });
+  if (!res.ok) await jsonOrThrow(res, "set owning team");
+}
+
+export async function postInternalComment(issueKey: string, adf: object): Promise<void> {
+  const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ body: adf, properties: [{ key: "sd.public.comment", value: { internal: true } }] }),
+  });
+  await jsonOrThrow(res, "post internal comment");
+}
