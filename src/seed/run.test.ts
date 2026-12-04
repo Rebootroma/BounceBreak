@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runSeed, requestTypeResolver, isAuthError, pickResolveTransition, SEED_LABEL, type SeedJira } from "./run";
+import { runSeed, mapRequestTypes, isAuthError, pickResolveTransition, SEED_LABEL, type SeedJira } from "./run";
 import type { Config } from "../store/records";
 import type { Team } from "../types";
 import { seedPlan } from "./plan";
@@ -10,7 +10,10 @@ type Issue = { key: string; labels: Set<string>; team: Team | null; cat: string;
 function fake(over: Partial<SeedJira> = {}) {
   const calls: Record<string, unknown[][]> = {};
   const rec = (n: string, ...a: unknown[]) => { (calls[n] ??= []).push(a); };
-  const rts = new Set<string>();
+  const rts = [
+    { id: "1", name: "Get IT help" }, { id: "8", name: "Report a system problem" }, { id: "9", name: "Report broken hardware" },
+    { id: "3", name: "Request a new account" }, { id: "7", name: "Emailed request" },
+  ];
   const issues = new Map<string, Issue>(); // by summary
   const byKey = (k: string) => [...issues.values()].find((i) => i.key === k)!;
   let n = 0;
@@ -19,8 +22,7 @@ function fake(over: Partial<SeedJira> = {}) {
     ensureField: async () => "customfield_1",
     ensureFieldOnScreens: async () => {},
     getServiceDeskId: async () => "5",
-    listRequestTypes: async () => [...rts],
-    createRequestType: async (_sd, name) => { rec("createRT", name); rts.add(name); },
+    listRequestTypes: async () => rts,
     findSeedIssue: async (_p, s) => issues.get(s)?.key ?? null,
     createRequest: async (_sd, rt, summary) => {
       rec("createReq", rt, summary);
@@ -54,8 +56,8 @@ test("no service desk throws", async () => {
 test("second run creates nothing and does no writes", async () => {
   const { jira, calls } = fake();
   const first = await runSeed("D", jira);
-  assert.equal(first.created, 3 + 15); // 3 request types + 15 tickets
-  const writes = () => ["createRT", "createReq", "label", "setTeam", "resolve", "comment"].map((k) => calls[k]?.length ?? 0);
+  assert.equal(first.created, 15);
+  const writes = () => ["createReq", "label", "setTeam", "resolve", "comment"].map((k) => calls[k]?.length ?? 0);
   const before = writes();
   const second = await runSeed("D", jira);
   assert.equal(second.created, 0);
@@ -73,12 +75,19 @@ test("open tickets never get setOwningTeam; resolved all do", async () => {
   assert.equal(calls.label.length, 15);
 });
 
-test("request type refusal warns and continues", async () => {
-  const { jira } = fake({ createRequestType: async () => { throw new Error("403"); } });
+test("tickets are created with mapped request type ids", async () => {
+  const { jira, calls } = fake();
+  await runSeed("D", jira);
+  const ids = new Set(calls.createReq.map((c) => c[0]));
+  assert.deepEqual([...ids].sort(), ["1", "3", "9"]);
+});
+
+test("logical type with nothing left is skipped with one warning", async () => {
+  const { jira, calls } = fake({ listRequestTypes: async () => [{ id: "1", name: "Get IT help" }, { id: "7", name: "Emailed request" }] });
   const r = await runSeed("D", jira);
-  assert.ok(r.warnings.some((w) => w.startsWith("Request types not created — ") && w.includes(": 403 — seed uses")));
-  assert.equal(r.warnings.filter((w) => w.startsWith("Request types not created")).length, 1);
-  assert.equal(r.created, 15);
+  assert.equal(r.warnings.filter((w) => w === "No request type available for Laptop setup").length, 1);
+  assert.equal(r.warnings.filter((w) => w === "No request type available for Account unlock").length, 1);
+  assert.equal(calls.createReq.length, 6);
 });
 
 test("no done transition warns", async () => {
@@ -93,7 +102,7 @@ test("(a) existing ticket without label or team is completed, no duplicate", asy
   issues.set(t.summary, { key: "D-99", labels: new Set(), team: null, cat: "done", comments: [] });
   const r = await runSeed("D", jira);
   assert.equal(r.reused, 1);
-  assert.equal(r.created, 3 + 14);
+  assert.equal(r.created, 14);
   assert.ok(calls.label.some((c) => c[0] === "D-99"));
   assert.deepEqual(calls.setTeam.find((c) => c[0] === "D-99"), ["D-99", t.finalTeam]);
   assert.ok(!(calls.resolve ?? []).some((c) => c[0] === "D-99"));
@@ -161,26 +170,27 @@ test("tickets are processed concurrently, capped at 4 in flight", async () => {
     addPublicComment: (k, b) => base.jira.addPublicComment(k, b),
   });
   const r = await runSeed("D", jira);
-  assert.equal(r.created, 3 + 15);
+  assert.equal(r.created, 15);
   assert.ok(max > 1 && max <= 4, `max in flight ${max}`);
 });
 
-test("request-type map is fetched once under concurrency", async () => {
-  let fetches = 0;
-  const resolve = requestTypeResolver(async () => {
-    fetches++;
-    await new Promise((r) => setTimeout(r, 5));
-    return new Map([["a", "1"]]);
-  });
-  const maps = await Promise.all([resolve("5"), resolve("5"), resolve("5"), resolve("5")]);
-  assert.equal(fetches, 1);
-  assert.ok(maps.every((m) => m === maps[0]));
+test("mapRequestTypes: exact match wins, case-insensitive", () => {
+  const m = mapRequestTypes(["VPN access"], [{ id: "1", name: "Get IT help" }, { id: "2", name: "vpn ACCESS" }]);
+  assert.equal(m.get("VPN access")?.id, "2");
 });
 
-test("request type refusal warning includes name and message", async () => {
-  const { jira } = fake({ createRequestType: async () => { throw new Error("create request type failed (400): x"); } });
-  const r = await runSeed("D", jira);
-  assert.ok(r.warnings.includes(`Request types not created — ${seedPlan().requestTypes[0]}: create request type failed (400): x — seed uses issue type history`));
+test("mapRequestTypes: keywords, each type used once, email excluded from fallback", () => {
+  const existing = [
+    { id: "1", name: "Get IT help" }, { id: "7", name: "Emailed request" }, { id: "9", name: "Report broken hardware" },
+    { id: "3", name: "Request a new account" },
+  ];
+  const m = mapRequestTypes(["VPN access", "Laptop setup", "Account unlock"], existing);
+  assert.equal(m.get("VPN access")?.id, "1");
+  assert.equal(m.get("Laptop setup")?.id, "9");
+  assert.equal(m.get("Account unlock")?.id, "3");
+  const only = mapRequestTypes(["A", "B"], [{ id: "7", name: "Emailed request" }, { id: "5", name: "Foo" }]);
+  assert.equal(only.get("A")?.id, "5");
+  assert.equal(only.has("B"), false);
 });
 
 test("pickResolveTransition prefers resolve over cancel", () => {

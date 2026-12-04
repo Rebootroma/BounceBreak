@@ -39,7 +39,6 @@ async function setup(opts: { keep?: boolean; llm?: "ok" | "fail" } = {}) {
       };
     },
     async getComments() { return []; },
-    async getAppAccountId() { return "app-1"; },
     async setOwningTeam(...a: unknown[]) { calls.set.push(a); },
     async postInternalComment(...a: unknown[]) { calls.posted.push(a); },
   };
