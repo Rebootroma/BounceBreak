@@ -1,65 +1,71 @@
-# Conviction — Ship Gate
+# BounceBreak
 
-Forge app for Codegeist 2026. Opens as a Jira issue panel and turns Teamwork Graph (plus Jira/Confluence reads) into a **Red / Amber / Green** ship decision. A Rovo agent can post a cited blocker comment.
+BounceBreak is a Forge app for Jira Service Management. It catches tickets that bounce between teams. It proposes the team that resolved similar tickets before. When you accept, it routes the ticket and posts a handoff brief, so the customer is not asked the same questions again.
 
-## Run (Day 1 tonight)
+Built for Atlassian Codegeist 2026.
 
-You already have Node 24. Forge CLI is not installed until you run the first command.
+## Install
 
-```bash
-npm install -g @forge/cli
-cd "/Users/sujeethreddythatiparthi/Codegeist 2026"
+You need:
+
+- A Jira site with a Jira Service Management (company-managed) service project. The seed is tested on the "IT service management" JSM template. Other templates may need manual history (their workflows can lack a direct resolve transition).
+- Project admin rights on that project. The person who clicks Seed must be a project admin.
+- Rovo enabled on the site. The Bounce Desk agent needs it.
+
+Install link: [Install BounceBreak on Jira](https://developer.atlassian.com/console/install/79a3ad43-7630-40eb-aa59-42ab3a8bd6c2?signature=AYABeIcvfkuez5zm4MS8rAlwy64AAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBe9wouKVW72ouVI0MC5x0yAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJ882TdJlEmsE6MeTgIBEIA7IKUJxWrPgDfO6U5A%2FwTm3b84%2FEm2DDGXRhMkGvups5JU%2FKjyF1G3iNxn70bj7SPYsvP6JvtdBG4qd7MAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgGD1grqZLjT7%2FijZA4QFoyWAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMwb%2F8uG%2Fm4b3PEyILAgEQgDve3T7bkbDjFccFhiuqjmhDCE0E%2BM%2FUd%2FEaU5kQ7dkzeP7EpRgGChugyAWsDWdELuA%2F4I9V7JQ7D6T9YQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAY99boTziUBkhujL8Ee7eRAAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAyOCoy6fpqxAtx672ECARCAO0n1FELKeBg4F7nqJnA2pwJVcQ%2FCLYeL1UFDJcT6SJhrtD86%2F4P5BS6TSE7r6%2B3QgFOAOGp4PMwjUaNvAgAAAAAMAAAQAAAAAAAAAAAAAAAAAOQOALGMe%2FFd2sz2qhNyleH%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKzweL3dnjxHeOaft98M67I39q8o7IKUX%2BAqKv%2Blurz3JQsxCLRDOtlTR6FEdxq5hq4iKegpHfXGUrLxViLlFTN1Bs%3D&product=jira)
+
+Privacy: see [PRIVACY.md](PRIVACY.md). Support: [GitHub issues](https://github.com/Rebootroma/Forge/issues).
+
+There is no consent popup. The app acts as itself. The seed writes customer text as the app user. It never invites portal customers.
+
+## Try it in 3 minutes
+
+1. Open your service project. In the sidebar, go to Apps, then BounceBreak. Click **Seed demo**. It takes about 20 seconds.
+2. Seed does this:
+   - Adds the Owning team field (Network, Desktop, Identity, Access) to the project's screens.
+   - Creates 12 resolved past tickets and 3 open tickets, all labelled `bouncebreak-seed`.
+   - Reuses your existing request types, because apps cannot create them. It only uses types whose required fields are summary and description.
+   - Re-running it reuses existing tickets.
+3. Open the ticket "[Demo] Can't connect to VPN from home". It starts with no Owning team. A hop is a change between two non-empty teams.
+4. Set Owning team to **Desktop**.
+5. Change it to **Network**.
+6. Change it back to **Desktop**. That is 2 hops.
+7. Open the BounceBreak panel. Use the apps/panel button at the top of the issue. The intercept card shows:
+   - The hop chain.
+   - A proposed owner, for example `Proposed owner: Identity — Identity resolved 4 of last 5 "Get IT help"`.
+   - An Evidence list of issue keys.
+   - Three buttons: Accept & route, Pick another, Dismiss.
+8. Click **Accept & route**. BounceBreak sets the Owning team. It posts an internal comment, "BounceBreak handoff brief". The comment has the hop chain and "Customer already answered (don't re-ask)". Forge LLM extracts those facts from the ticket, with a verbatim fallback. Accept also counts a prevented bounce.
+9. Go back to Apps, then BounceBreak. The manager page shows these tiles, each with issue-key links: Caught, Prevented, Dismissed, Re-bounced. It also shows the worst team pair and the open intercepts.
+
+## Bounce Desk
+
+Bounce Desk is a Rovo agent for service desk managers. Open Rovo chat, go to agents, and pick Bounce Desk. Starters:
+
+- "Which tickets bounced this week?"
+- "Which team pair bounces most?"
+- "Draft the monthly SLA exception brief."
+
+Every number cites issue keys. If there is no data, it says "No data".
+
+The exception brief is posted only as an internal comment, on an issue key you confirm. There is no Confluence output.
+
+## How it works
+
+- A trigger listens for `avi:jira:updated:issue`. When Owning team changes between two non-empty teams, it records a hop.
+- At 2 hops, BounceBreak ranks the teams that resolved past tickets with the same request type. If there are none, it uses the same issue type. It proposes the best one and cites those tickets as evidence.
+- The issue panel shows the card. Accept, Pick another and Dismiss update the ticket and the counters.
+- Accept posts the internal handoff brief. Forge LLM extracts the customer's answers, with a verbatim fallback.
+- The manager page and the Bounce Desk actions read the same stored data.
+
+## Development
+
+```
 npm install
-npm run build
 npm test
-forge settings set usage-analytics false
-forge login
-forge register
-# replaces the placeholder app id in manifest.yml
-forge lint
+npm run build
 forge deploy
-forge install --demo-site
-# or: forge site provision   then   forge install
+forge install
 ```
 
-Leave `app.id` as `ari:cloud:ecosystem::app/YOUR-APP-ID` until `forge register` succeeds. Do not invent an id.
-
-After install: open any Jira work item → Apps → **Conviction — Ship Gate**.
-
-## Seed checklist (later demo, not hardcoded in scoring)
-
-Create these on the demo site; scoring uses live signals on **any** issue key.
-
-1. Project `PAY` (or rename; keep two work items).
-2. **PAY-441** (Red path): In Progress story. Link an open GitHub/Bitbucket PR. Create a JSM **Incident** in the same project and leave it unresolved. Link a Confluence page titled like `ADR-12 Payments cutover` whose body says **do not ship**.
-3. **PAY-442** (Green path): Done story. Link a **merged** PR. No open incidents. Link an ADR page with no contradicting language.
-4. Connect the GitHub/Bitbucket connector so `jiraWorkItemLinkedExternalPullRequests` can return rows.
-
-## API notes (spec vs current Forge docs, Dec 2026)
-
-- **Rovo actions** are top-level `action:`, not `rovo:action`.
-- **`app.rovo`** is `tag` (≤8) / `description` (≤100) / `keywords` (combined ≤50), not `name`. Included because `rovo:mcp` is declared (required before 5 Jan 2027).
-- **`rovo:agent` has no `human-in-the-loop` or `citations` YAML fields.** Those live in the agent prompt. `actionVerb: CREATE` is the mutating action Rovo confirms.
-- **Teamwork Graph** is `api.asUser().requestTeamworkGraph(query, variables, operationName)`, not `requestGraph`. `operationName` must match `[company]_[operation]`.
-- **HTTP 200 can still be a GraphQL error** (`DataFetchingException`). The client treats `errors[]` as failure and retries 429/5xx/timeouts (max 2 retries).
-- No curated **issue → Confluence page** field in the catalog. Decision drift uses Jira remote links + Confluence REST until a persisted Cypher query is registered (`src/twg/queries.ts`).
-- Extra TWG scopes beyond the spec, required by the actual queries: `read:graph:issue-status:jira`, `read:graph:pull-request:external`.
-- **UI Kit:** `Badge` is numeric-only; ship color uses `Lozenge`. `SectionMessage`, `DynamicTable`, `Spinner`, `LoadingButton` are valid native components.
-- Runtime is `nodejs22.x` as specified. Current hello-world templates recommend `nodejs24.x`; both are supported. Local CLI needs Node 22.23.4+ or 24.x.
-- **Jira is required, Confluence optional** (`app.compatibility`) so the Rovo agent can see pages on the same site after you connect Confluence.
-
-## Layout
-
-```
-manifest.yml
-src/index.ts                 # panelHandler
-src/actions.ts               # raiseBlockerHandler
-src/frontend/index.jsx       # native UI Kit panel
-src/twg/client.ts            # requestTwg + fetchSignalSafely
-src/twg/queries.ts           # curated GraphQL
-src/twg/signals.ts           # three independent signals
-src/scoring.ts               # evaluateShipGate — unavailable never fails the gate; remaining pass → GREEN
-src/jira/rest.ts             # issue, comments, labels, remote links
-src/jira/blocker.ts
-src/resolvers/panel.ts
-```
+`npm run build` type-checks with `tsc --noEmit`. Run `forge lint` before you deploy.
