@@ -8,8 +8,6 @@ export type ActionDeps = {
   now: () => Date;
   jira: {
     postInternalComment(issueKey: string, adf: object): Promise<void>;
-    findSpaceId(spaceKey: string): Promise<string | null>;
-    createConfluencePage(spaceId: string, title: string, storageXhtml: string): Promise<string>;
   };
 };
 
@@ -64,26 +62,6 @@ export async function getIntercept(input: { issueKey?: unknown }, deps: ActionDe
   ].join("\n");
 }
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-export function markdownToStorage(md: string): string {
-  const out: string[] = [];
-  let inList = false;
-  const close = () => { if (inList) { out.push("</ul>"); inList = false; } };
-  for (const line of md.split("\n")) {
-    if (line.startsWith("- ")) {
-      if (!inList) { out.push("<ul>"); inList = true; }
-      out.push(`<li>${esc(line.slice(2))}</li>`);
-      continue;
-    }
-    close();
-    if (line.startsWith("## ")) out.push(`<h2>${esc(line.slice(3))}</h2>`);
-    else if (line.trim()) out.push(`<p>${esc(line)}</p>`);
-  }
-  close();
-  return out.join("");
-}
-
 function markdownToAdf(md: string) {
   const content = md.split("\n").filter((l) => l.trim()).map((l) =>
     l.startsWith("## ")
@@ -92,41 +70,14 @@ function markdownToAdf(md: string) {
   return { type: "doc", version: 1, content };
 }
 
-export async function createExceptionBrief(
-  input: { days?: unknown; spaceKey?: unknown; issueKey?: unknown },
-  deps: ActionDeps,
-): Promise<string> {
-  const spaceKey = typeof input?.spaceKey === "string" ? input.spaceKey.trim() : "";
+export async function createExceptionBrief(input: { days?: unknown; issueKey?: unknown }, deps: ActionDeps): Promise<string> {
   const issueKey = typeof input?.issueKey === "string" ? input.issueKey.trim() : "";
-  if (!spaceKey && !issueKey) return "Need a Confluence space key or an issue key to post the brief.";
-  if (issueKey && !KEY_RE.test(issueKey)) return "Invalid issue key.";
+  if (!issueKey) return "Need an issue key to post the brief.";
+  if (!KEY_RE.test(issueKey)) return "Invalid issue key.";
   const days = cleanDays(input?.days, 30);
   const { intercepts, hops, stats } = await load(days, deps);
-  const md = exceptionBriefMarkdown(stats, intercepts, hops, days);
-
-  let prefix = "";
-  if (spaceKey) {
-    let spaceId: string | null = null;
-    try {
-      spaceId = await deps.jira.findSpaceId(spaceKey);
-    } catch {
-      spaceId = null;
-    }
-    if (spaceId) {
-      const title = `BounceBreak SLA exception brief — ${deps.now().toISOString().slice(0, 10)}`;
-      try {
-        const url = await deps.jira.createConfluencePage(spaceId, title, markdownToStorage(md));
-        return `Created Confluence page: ${url}`;
-      } catch (e) {
-        if (!issueKey) return `Could not create the Confluence page (${e instanceof Error ? e.message : String(e)}).`;
-        prefix = "Confluence page not created; ";
-      }
-    } else if (!issueKey) {
-      return `Confluence space ${spaceKey} not found. Give an issue key to post the brief as a comment instead.`;
-    }
-  }
-  await deps.jira.postInternalComment(issueKey, markdownToAdf(md));
-  return `${prefix}Posted brief as internal comment on ${issueKey}.`;
+  await deps.jira.postInternalComment(issueKey, markdownToAdf(exceptionBriefMarkdown(stats, intercepts, hops, days)));
+  return `Posted brief as internal comment on ${issueKey}.`;
 }
 
 // Forge wiring: lazy imports so Node tests never load @forge/*. Rovo passes inputs as top-level payload properties.
