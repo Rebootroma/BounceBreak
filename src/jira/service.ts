@@ -2,7 +2,7 @@ import api, { route } from "@forge/api";
 import { jsonOrThrow } from "./rest";
 import { hasProjectAdmin } from "../seed/admin";
 import { pickResolveTransition, seedableRequestType, type RawTransition } from "../seed/run";
-import { mapHistoryIssues, teamOf, type RawIssue } from "./history";
+import { jqlField, mapHistoryIssues, teamOf, type RawIssue } from "./history";
 import { createStore, kvsAdapter, type Config } from "../store/records";
 import type { HistoryTicket, Team } from "../types";
 
@@ -73,7 +73,7 @@ export async function searchHistory(projectKey: string, fieldId: string): Promis
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
-      jql: `project = "${projectKey}" AND statusCategory = Done AND "${fieldId}" IS NOT EMPTY ORDER BY updated DESC`,
+      jql: `project = "${projectKey}" AND statusCategory = Done AND ${jqlField(fieldId)} IS NOT EMPTY ORDER BY statuscategorychangedate DESC`,
       maxResults: 50,
       fields: ["issuetype", "resolutiondate", "statuscategorychangedate", fieldId, ...(rtId ? [rtId] : [])],
     }),

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mapHistoryIssues } from "./history";
+import { jqlField, mapHistoryIssues } from "./history";
 
 const RT = "customfield_10010";
 const F = "customfield_10100";
@@ -37,4 +37,9 @@ test("falls back to statuscategorychangedate when resolutiondate is missing", ()
   delete (none.fields as Record<string, unknown>).resolutiondate;
   const out = mapHistoryIssues([kept, none], F, RT);
   assert.deepEqual(out.map((o) => [o.issueKey, o.resolvedAt]), [["A-6", "2026-11-02T00:00:00Z"]]);
+});
+
+test("jqlField maps custom field ids to cf[] and quotes others", () => {
+  assert.equal(jqlField("customfield_10045"), "cf[10045]");
+  assert.equal(jqlField("labels"), '"labels"');
 });

@@ -11,6 +11,11 @@ export const teamOf = (v: unknown): Team | null => {
   return null;
 };
 
+export const jqlField = (fieldId: string): string => {
+  const m = /^customfield_(\d+)$/.exec(fieldId);
+  return m ? `cf[${m[1]}]` : `"${fieldId}"`;
+};
+
 export function mapHistoryIssues(
   issues: RawIssue[],
   fieldId: string,
