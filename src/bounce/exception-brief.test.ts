@@ -39,3 +39,19 @@ test("empty input: every section None, counts zero, no other digits", () => {
   }
   assert.equal(md.replace(/0/g, "").match(/\d/), null);
 });
+
+test("prevented-manual appears under Prevented vs dismissed", () => {
+  const ints = [icpt("HD-4", "prevented-manual")];
+  const md = exceptionBriefMarkdown(computeStats(ints, [], range), ints, [], 30);
+  assert.match(section(md, "Prevented vs dismissed"), /Prevented: HD-4/);
+});
+
+test("chain uses all hops passed even if first is before the range", () => {
+  const ints = [icpt("HD-5", "open")];
+  const hops = [
+    hop("1", "HD-5", "Network", "Desktop", "2026-10-01T00:00:00Z"),
+    hop("2", "HD-5", "Desktop", "Network", "2026-11-10T00:00:00Z"),
+  ];
+  const md = exceptionBriefMarkdown(computeStats(ints, hops, range), ints, hops, 30);
+  assert.match(section(md, "Handoff chains"), /HD-5: Network → Desktop → Network/);
+});
