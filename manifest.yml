@@ -1,4 +1,12 @@
 modules:
+  trigger:
+    - key: hop-trigger
+      function: trigger-handler
+      events:
+        - avi:jira:updated:issue
+  function:
+    - key: trigger-handler
+      handler: handlers/trigger.handle
   llm:
     - key: bouncebreak-llm
       model:
