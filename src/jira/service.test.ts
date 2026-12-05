@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSeedRequest, listRequestTypes } from "./service";
+import { createSeedRequest, listRequestTypes, mapPlatformComment, mapServiceDeskComment } from "./service";
 
 type Call = { url: string; body: any };
 const res = (status: number, json: unknown = {}) => ({
@@ -55,4 +55,22 @@ test("listRequestTypes counts lookup failures, not unseedable types", async () =
   const out = await listRequestTypes("5", call as any);
   assert.deepEqual(out.types, [{ id: "1", name: "T1" }]);
   assert.equal(out.lookupFailures, 2);
+});
+
+test("mapPlatformComment: public only when jsdPublic is exactly true", () => {
+  const base = { id: 7, created: "2026-12-01T00:00:00Z", author: { accountId: "a1" }, body: "hi" };
+  assert.equal(mapPlatformComment({ ...base, jsdPublic: true }).public, true);
+  assert.equal(mapPlatformComment({ ...base, jsdPublic: false }).public, false);
+  assert.equal(mapPlatformComment(base).public, false);
+  assert.deepEqual(mapPlatformComment({ ...base, jsdPublic: true }), { id: "7", created: "2026-12-01T00:00:00Z", public: true, authorAccountId: "a1", text: "hi" });
+  const adf = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "VPN down" }] }] };
+  assert.equal(mapPlatformComment({ id: "8", body: adf }).text, "VPN down");
+});
+
+test("mapServiceDeskComment: public only when public is exactly true", () => {
+  const base = { id: "9", created: { iso8601: "2026-12-01T00:00:00Z" }, body: "hello" };
+  assert.equal(mapServiceDeskComment({ ...base, public: true }).public, true);
+  assert.equal(mapServiceDeskComment({ ...base, public: false }).public, false);
+  assert.equal(mapServiceDeskComment(base).public, false);
+  assert.equal(mapServiceDeskComment(base).created, "2026-12-01T00:00:00Z");
 });

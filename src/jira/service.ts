@@ -18,6 +18,14 @@ type IssueContext = {
 
 const asApp = () => api.asApp();
 
+export type JiraCall = (r: ReturnType<typeof route>, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+  text: () => Promise<string>;
+}>;
+const appCall: JiraCall = (r, init) => asApp().requestJira(r, init);
+
 async function fieldInfo(): Promise<{ id: string; mode: "forge" | "select" } | null> {
   const store = createStore(kvsAdapter());
   const cfg = await store.getConfig();
@@ -99,34 +107,39 @@ export async function findOwningTeamFieldId(mode: "forge" | "select" = "forge"):
   return match.id;
 }
 
-type Comment = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
+export type Comment = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
+
+type PlatformComment = { id: string | number; created?: string; author?: { accountId?: string }; body?: unknown; jsdPublic?: boolean };
+type ServiceDeskComment = { id: string | number; created?: { iso8601?: string }; public?: boolean; author?: { accountId?: string }; body?: string };
+
+/** Maps a platform (/rest/api/3) comment. Public only when jsdPublic is exactly true: a missing flag counts as internal. */
+export const mapPlatformComment = (c: PlatformComment): Comment => ({
+  id: String(c.id),
+  created: c.created ?? "",
+  public: c.jsdPublic === true,
+  authorAccountId: c.author?.accountId ?? "",
+  text: typeof c.body === "string" ? c.body : adfText(c.body),
+});
+
+/** Maps a servicedesk API comment. Public only when public is exactly true. */
+export const mapServiceDeskComment = (c: ServiceDeskComment): Comment => ({
+  id: String(c.id),
+  created: c.created?.iso8601 ?? "",
+  public: c.public === true,
+  authorAccountId: c.author?.accountId ?? "",
+  text: c.body ?? "",
+});
 
 export async function getComments(issueKey: string): Promise<Comment[]> {
   const res = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment?limit=100`);
   if (res.status === 404) {
     // No request type (e.g. seeded while request types were missing): the servicedesk endpoint 404s, the platform one works.
     const pr = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/comment?maxResults=100`);
-    const pd = (await jsonOrThrow(pr, "get comments")) as {
-      comments?: Array<{ id: string; created?: string; author?: { accountId?: string }; body?: unknown; jsdPublic?: boolean }>;
-    };
-    return (pd.comments ?? []).map((c) => ({
-      id: String(c.id),
-      created: c.created ?? "",
-      public: c.jsdPublic !== false,
-      authorAccountId: c.author?.accountId ?? "",
-      text: typeof c.body === "string" ? c.body : adfText(c.body),
-    }));
+    const pd = (await jsonOrThrow(pr, "get comments")) as { comments?: PlatformComment[] };
+    return (pd.comments ?? []).map(mapPlatformComment);
   }
-  const data = (await jsonOrThrow(res, "get comments")) as {
-    values?: Array<{ id: string; created?: { iso8601?: string }; public: boolean; author?: { accountId?: string }; body?: string }>;
-  };
-  return (data.values ?? []).map((c) => ({
-    id: String(c.id),
-    created: c.created?.iso8601 ?? "",
-    public: Boolean(c.public),
-    authorAccountId: c.author?.accountId ?? "",
-    text: c.body ?? "",
-  }));
+  const data = (await jsonOrThrow(res, "get comments")) as { values?: ServiceDeskComment[] };
+  return (data.values ?? []).map(mapServiceDeskComment);
 }
 
 export async function setOwningTeam(issueKey: string, fieldId: string, team: Team): Promise<void> {
@@ -303,14 +316,6 @@ export async function getServiceDeskId(projectKey: string): Promise<string | nul
   const data = (await jsonOrThrow(res, "list service desks")) as { values?: Array<{ id: string; projectKey: string }> };
   return data.values?.find((d) => d.projectKey === projectKey)?.id ?? null;
 }
-
-type JiraCall = (r: ReturnType<typeof route>, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
-  ok: boolean;
-  status: number;
-  json: () => Promise<unknown>;
-  text: () => Promise<string>;
-}>;
-const appCall: JiraCall = (r, init) => asApp().requestJira(r, init);
 
 /** Seedable request types, plus how many could not be checked (non-OK or thrown field lookup, e.g. 429/5xx). Unseedable types are not failures. */
 export async function listRequestTypes(
