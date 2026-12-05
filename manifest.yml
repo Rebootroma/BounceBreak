@@ -29,6 +29,16 @@ modules:
       resolver:
         function: panel-resolver
       render: native
+  jira:issueContext:
+    - key: bouncebreak-context
+      title: BounceBreak
+      label: BounceBreak
+      resource: panel
+      resolver:
+        function: panel-resolver
+      render: native
+      dynamicProperties:
+        function: context-status-fn
   jira:projectPage:
     - key: bouncebreak-page
       title: BounceBreak
@@ -120,6 +130,8 @@ modules:
       handler: handlers/trigger.handle
     - key: panel-resolver
       handler: index.panelHandler
+    - key: context-status-fn
+      handler: index.contextStatusHandler
     - key: page-resolver
       handler: index.pageHandler
     - key: list-bounces-fn

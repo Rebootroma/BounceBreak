@@ -93,3 +93,24 @@ export const panelHandler = async (req: any, ctx: any) => {
   resolver.define("decide", ({ payload, context }: any) => decide(keyOf({ context }), payload.action, deps, context.accountId));
   return resolver.getDefinitions()(req, ctx);
 };
+
+export type ContextStatus = { status?: { type: "lozenge"; value: { label: string; type: "removed" | "success" | "default" | "inprogress" } } };
+
+/** Lozenge for the issue-view context item: intercept state first, then the hop count. No hops -> no status. */
+export function contextStatus(hops: Hop[], intercept: Intercept | null): ContextStatus {
+  const lozenge = (label: string, type: "removed" | "success" | "default" | "inprogress"): ContextStatus => ({ status: { type: "lozenge", value: { label, type } } });
+  if (intercept?.state === "open") return lozenge(`Bounced ${hops.length}×`, "removed");
+  if (intercept?.state === "prevented" || intercept?.state === "prevented-manual") return lozenge("Routed", "success");
+  if (intercept?.state === "dismissed") return lozenge("Dismissed", "default");
+  if (hops.length === 1) return lozenge("1 hop", "inprogress");
+  return {};
+}
+
+// dynamicProperties handler for jira:issueContext: Jira calls it with payload.extension.issue.key.
+export const contextStatusHandler = async (payload: any) => {
+  const { createStore, kvsAdapter } = await import("../store/records");
+  const store = createStore(kvsAdapter());
+  const key: string = payload.extension.issue.key;
+  const [hops, intercept] = await Promise.all([store.getHops(key), store.getIntercept(key)]);
+  return contextStatus(hops, intercept ?? null);
+};

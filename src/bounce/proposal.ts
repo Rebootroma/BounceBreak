@@ -31,19 +31,23 @@ export function proposeOwner(input: {
   const all = [...scores.entries()];
   const allowed = all.filter(([t]) => !left.has(t));
   const picked = best(allowed.length > 0 ? allowed : all)[0];
+  const unrestricted = best(all)[0];
 
   const newestFirst = [...candidates].sort((a, b) => Date.parse(b.resolvedAt) - Date.parse(a.resolvedAt));
-  const n = newestFirst.slice(0, 10).filter((c) => c.finalTeam === picked).length;
-  const m = Math.min(10, candidates.length);
+  // Counts cover the same candidate set the pick was scored on.
+  const n = candidates.filter((c) => c.finalTeam === picked).length;
+  const m = candidates.length;
   const evidence: Evidence[] = newestFirst
     .filter((c) => c.finalTeam === picked)
     .slice(0, 5)
     .map((c) => ({ issueKey: c.issueKey, team: c.finalTeam, resolvedAt: c.resolvedAt }));
 
+  const skipped = unrestricted !== picked && left.has(unrestricted) ? ` (${unrestricted} skipped: the ticket already left it)` : "";
+
   return {
     team: picked,
     keep: picked === currentTeam,
-    why: `${picked} resolved ${n} of last ${m} "${label}"`,
+    why: `${picked} resolved ${n} of last ${m} "${label}"${skipped}`,
     evidence,
   };
 }
