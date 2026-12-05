@@ -180,3 +180,16 @@ test("unknown action kind is rejected", async () => {
   const { deps } = await setup();
   await assert.rejects(decide(KEY, { kind: "x" } as never, deps, ACCT), /Unknown action/);
 });
+
+test("contextStatus maps intercept state and hop count to a lozenge", async () => {
+  const { contextStatus } = await import("./panel");
+  const h = (n: number) => Array.from({ length: n }, (_, i) => hop(`s${i}`, "Network", "Desktop", "2026-11-02T00:00:00Z")) as any[];
+  const ic = (state: Intercept["state"]) => ({ issueKey: KEY, state, createdAt: "", rebounces: 0, proposal: { team: null, keep: false, why: "", evidence: [] } }) as Intercept;
+  const lz = (label: string, type: string) => ({ status: { type: "lozenge", value: { label, type } } });
+  assert.deepEqual(contextStatus(h(2), ic("open")), lz("Bounced 2×", "removed"));
+  assert.deepEqual(contextStatus(h(2), ic("prevented")), lz("Routed", "success"));
+  assert.deepEqual(contextStatus(h(2), ic("prevented-manual")), lz("Routed", "success"));
+  assert.deepEqual(contextStatus(h(2), ic("dismissed")), lz("Dismissed", "default"));
+  assert.deepEqual(contextStatus(h(1), null), lz("1 hop", "inprogress"));
+  assert.deepEqual(contextStatus([], null), {});
+});

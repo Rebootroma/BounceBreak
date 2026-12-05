@@ -22,7 +22,7 @@ function fake(over: Partial<SeedJira> = {}) {
     ensureField: async () => "customfield_1",
     ensureFieldOnScreens: async () => {},
     getServiceDeskId: async () => "5",
-    listRequestTypes: async () => rts,
+    listRequestTypes: async () => ({ types: rts, lookupFailures: 0 }),
     findSeedIssue: async (_p, s) => issues.get(s)?.key ?? null,
     createRequest: async (_sd, rt, summary) => {
       rec("createReq", rt, summary);
@@ -65,14 +65,44 @@ test("second run creates nothing and does no writes", async () => {
   assert.deepEqual(writes(), before);
 });
 
-test("open tickets never get setOwningTeam; resolved all do", async () => {
+test("open tickets get their starting team; resolved get their final team", async () => {
   const { jira, calls, issues } = fake();
   await runSeed("D", jira);
-  assert.equal(calls.setTeam.length, 12);
-  const teamKeys = calls.setTeam.map((c) => c[0]);
-  for (const o of seedPlan().open) assert.ok(!teamKeys.includes(issues.get(o.summary)!.key));
+  assert.equal(calls.setTeam.length, 15);
+  for (const o of seedPlan().open) {
+    assert.deepEqual(calls.setTeam.find((c) => c[0] === issues.get(o.summary)!.key), [issues.get(o.summary)!.key, o.startTeam]);
+  }
   assert.equal(calls.comment.length, 7);
   assert.equal(calls.label.length, 15);
+});
+
+test("starting team never matches the team the history favours for that request type", () => {
+  const p = seedPlan();
+  for (const o of p.open) {
+    const counts = new Map<string, number>();
+    for (const r of p.resolved.filter((x) => x.requestType === o.requestType)) counts.set(r.finalTeam, (counts.get(r.finalTeam) ?? 0) + 1);
+    const winner = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    assert.notEqual(o.startTeam, winner, o.summary);
+  }
+});
+
+test("re-running never overwrites an open ticket's team a judge changed", async () => {
+  const { jira, calls, issues } = fake();
+  await runSeed("D", jira);
+  const o = seedPlan().open[0];
+  issues.get(o.summary)!.team = "Access";
+  const before = calls.setTeam.length;
+  await runSeed("D", jira);
+  assert.equal(calls.setTeam.length, before);
+  assert.equal(issues.get(o.summary)!.team, "Access");
+});
+
+test("request type lookup failures add a warning; none adds nothing", async () => {
+  const bad = fake({ listRequestTypes: async () => ({ types: [{ id: "1", name: "Get IT help" }], lookupFailures: 2 }) });
+  const r = await runSeed("D", bad.jira);
+  assert.ok(r.warnings.includes("Could not check 2 request type(s) (Jira busy). Click Seed demo again if tickets are missing."));
+  const ok = await runSeed("D", fake().jira);
+  assert.ok(!ok.warnings.some((w) => /Could not check/.test(w)));
 });
 
 test("tickets are created with mapped request type ids", async () => {
@@ -83,7 +113,7 @@ test("tickets are created with mapped request type ids", async () => {
 });
 
 test("logical type with nothing left is skipped with one warning", async () => {
-  const { jira, calls } = fake({ listRequestTypes: async () => [{ id: "1", name: "Get IT help" }, { id: "7", name: "Emailed request" }] });
+  const { jira, calls } = fake({ listRequestTypes: async () => ({ types: [{ id: "1", name: "Get IT help" }, { id: "7", name: "Emailed request" }], lookupFailures: 0 }) });
   const r = await runSeed("D", jira);
   assert.equal(r.warnings.filter((w) => w === "No request type available for Laptop setup").length, 1);
   assert.equal(r.warnings.filter((w) => w === "No request type available for Account unlock").length, 1);

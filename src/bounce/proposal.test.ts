@@ -30,6 +30,17 @@ test("team the ticket left is excluded", () => {
   const p = proposeOwner({ ...base, history, hops });
   assert.notEqual(p.team, "Network");
   assert.equal(p.team, "Identity");
+  assert.equal(p.why, 'Identity resolved 1 of last 3 "VPN access" (Network skipped: the ticket already left it)');
+});
+
+test("why-line counts all candidates, not just the newest 10", () => {
+  const history = [
+    ...Array.from({ length: 10 }, (_, i) => t(i + 1, "Access", i + 1)),
+    ...Array.from({ length: 5 }, (_, i) => t(i + 20, "Identity", 60 + i)),
+  ];
+  const p = proposeOwner({ ...base, history });
+  assert.equal(p.team, "Access");
+  assert.equal(p.why, 'Access resolved 10 of last 15 "VPN access"');
 });
 
 test("current team favoured -> keep", () => {

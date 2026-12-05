@@ -304,25 +304,40 @@ export async function getServiceDeskId(projectKey: string): Promise<string | nul
   return data.values?.find((d) => d.projectKey === projectKey)?.id ?? null;
 }
 
-export async function listRequestTypes(serviceDeskId: string): Promise<Array<{ id: string; name: string }>> {
-  const res = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
+type JiraCall = (r: ReturnType<typeof route>, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+  text: () => Promise<string>;
+}>;
+const appCall: JiraCall = (r, init) => asApp().requestJira(r, init);
+
+/** Seedable request types, plus how many could not be checked (non-OK or thrown field lookup, e.g. 429/5xx). Unseedable types are not failures. */
+export async function listRequestTypes(
+  serviceDeskId: string,
+  call: JiraCall = appCall,
+): Promise<{ types: Array<{ id: string; name: string }>; lookupFailures: number }> {
+  const res = await call(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
   const data = (await jsonOrThrow(res, "list request types")) as { values?: Array<{ id: string; name: string }> };
   const all = (data.values ?? []).map((r) => ({ id: String(r.id), name: r.name }));
-  // Only types with summary and description fields and no other required field; a failed field lookup excludes the type.
+  // Only types with summary and description fields and no other required field.
   const checked = await Promise.all(
-    all.map(async (rt) => {
+    all.map(async (rt): Promise<{ rt: { id: string; name: string } | null; failed: boolean }> => {
       try {
-        const fr = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${rt.id}/field`);
-        if (!fr.ok) return null;
+        const fr = await call(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${rt.id}/field`);
+        if (!fr.ok) return { rt: null, failed: true };
         const fd = (await fr.json()) as { requestTypeFields?: Array<{ fieldId: string; required?: boolean }> };
         const fields = (fd.requestTypeFields ?? []).map((f) => ({ fieldId: f.fieldId, required: Boolean(f.required) }));
-        return seedableRequestType(fields) ? rt : null;
+        return { rt: seedableRequestType(fields) ? rt : null, failed: false };
       } catch {
-        return null;
+        return { rt: null, failed: true };
       }
     }),
   );
-  return checked.filter((rt): rt is { id: string; name: string } => rt !== null);
+  return {
+    types: checked.flatMap((c) => (c.rt ? [c.rt] : [])),
+    lookupFailures: checked.filter((c) => c.failed).length,
+  };
 }
 
 export async function findSeedIssue(projectKey: string, summary: string): Promise<string | null> {
@@ -340,17 +355,28 @@ export async function findSeedIssue(projectKey: string, summary: string): Promis
   return data.issues?.find((i) => i.fields?.summary === summary)?.key ?? null;
 }
 
+/** Raises the request on behalf of `raiseOnBehalfOf` so the reporter is a real user; retries once without it on a 4xx (the user may not be allowed as a raiser). */
 export async function createSeedRequest(
   serviceDeskId: string,
   requestTypeId: string,
   summary: string,
   description: string,
+  raiseOnBehalfOf?: string,
+  call: JiraCall = appCall,
 ): Promise<string> {
-  const res = await asApp().requestJira(route`/rest/servicedeskapi/request`, {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ serviceDeskId, requestTypeId, requestFieldValues: { summary, description } }),
-  });
+  const send = (onBehalf?: string) =>
+    call(route`/rest/servicedeskapi/request`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        serviceDeskId,
+        requestTypeId,
+        requestFieldValues: { summary, description },
+        ...(onBehalf ? { raiseOnBehalfOf: onBehalf } : {}),
+      }),
+    });
+  let res = await send(raiseOnBehalfOf);
+  if (!res.ok && raiseOnBehalfOf && res.status >= 400 && res.status < 500) res = await send();
   return ((await jsonOrThrow(res, "create request")) as { issueKey: string }).issueKey;
 }
 

@@ -23,18 +23,18 @@ There is no consent popup. The app acts as itself. The seed writes customer text
 1. Open your service project. In the sidebar, go to Apps, then BounceBreak. Click **Seed demo**. It takes about 20 seconds.
 2. Seed does this:
    - Adds the Owning team field (Network, Desktop, Identity, Access) to the project's screens.
-   - Creates 12 resolved past tickets and 3 open tickets, all labelled `bouncebreak-seed`.
+   - Creates 12 resolved past tickets and 3 open tickets, all labelled `bouncebreak-seed`. Tickets are raised on your behalf, so you are the reporter.
    - Reuses your existing request types, because apps cannot create them. It only uses types whose required fields are summary and description.
    - Re-running it reuses existing tickets.
-3. Open the ticket "[Demo] Can't connect to VPN from home". It starts with no Owning team. A hop is a change between two non-empty teams.
-4. Set Owning team to **Desktop**.
-5. Change it to **Network**.
-6. Change it back to **Desktop**. That is 2 hops.
-7. Open the BounceBreak panel. Use the apps/panel button at the top of the issue. The intercept card shows:
+3. Open the ticket "[Demo] Can't connect to VPN from home". It starts with Owning team **Network**. Seed sets the starting team only while the field is empty, so re-running it never overwrites your edits. A hop is a change between two non-empty teams.
+4. Change Owning team to **Desktop**. That is hop 1.
+5. Change it back to **Network**. That is hop 2.
+6. Look at the right-hand side of the issue. BounceBreak is listed there with a status lozenge: "1 hop" after the first change, "Bounced 2×" after the second. Click it to open the card. (The same card is also in the apps/panel button at the top of the issue.) The intercept card shows:
    - The hop chain.
-   - A proposed owner, for example `Proposed owner: Identity — Identity resolved 4 of last 5 "Get IT help"`.
+   - A proposed owner, for example `Proposed owner: Identity — Identity resolved 4 of last 5 "VPN access"`. The counts cover every past ticket the pick was scored on. If the best team is one the ticket already left, the line ends with `(Network skipped: the ticket already left it)`.
    - An Evidence list of issue keys.
    - Three buttons: Accept & route, Pick another, Dismiss.
+7. The lozenge changes to "Routed" after you accept and "Dismissed" after you dismiss.
 8. Click **Accept & route**. BounceBreak sets the Owning team. It posts an internal comment, "BounceBreak handoff brief". The comment has the hop chain and "Customer already answered (don't re-ask)". Forge LLM extracts those facts from the ticket, with a verbatim fallback. Accept also counts a prevented bounce.
 9. Go back to Apps, then BounceBreak. The manager page shows these tiles, each with issue-key links: Caught, Prevented, Dismissed, Re-bounced. It also shows the worst team pair and the open intercepts.
 
