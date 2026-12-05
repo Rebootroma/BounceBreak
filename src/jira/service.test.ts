@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { browsableIssueKeys, createSeedRequest, hasIssuePermissions, listRequestTypes, mapPlatformComment, mapServiceDeskComment } from "./service";
+import { browsableIssueKeys, browsableProjectKeys, withRetry, createSeedRequest, hasIssuePermissions, listRequestTypes, mapPlatformComment, mapServiceDeskComment } from "./service";
 
 type Call = { url: string; body: any };
 const res = (status: number, json: unknown = {}) => ({
@@ -171,12 +171,58 @@ test("browsableIssueKeys fails closed", async () => {
   assert.equal((await browsableIssueKeys("u1", [], browseJira({}, []).call)).size, 0);
   assert.equal((await browsableIssueKeys("u1", ["HD-1"], browseJira({ "HD-1": 1 }, [1], "fetch").call)).size, 0);
   assert.equal((await browsableIssueKeys("u1", ["HD-1"], browseJira({ "HD-1": 1 }, [1], "perm").call)).size, 0);
-  // A later batch failing empties the whole answer.
+  // A later batch failing hides only that batch (the first 100 stay).
   const keys = Array.from({ length: 150 }, (_, i) => `HD-${i + 1}`);
   let n = 0;
   const flaky = async (r: unknown, init?: { body?: string }) => {
     if (urlOf(r).includes("/issue/bulkfetch") && ++n === 2) throw new Error("network");
     return browseJira(Object.fromEntries(keys.map((k, i) => [k, i + 1])), keys.map((_, i) => i + 1)).call(r, init);
   };
-  assert.equal((await browsableIssueKeys("u1", keys, flaky as any)).size, 0);
+  assert.equal((await browsableIssueKeys("u1", keys, flaky as any)).size, 100);
+});
+
+// ---- One failure must not empty the whole answer ----
+
+test("withRetry retries once on 429 or 5xx, not on 4xx", async () => {
+  const waits: number[] = [];
+  const wait = async (ms: number) => { waits.push(ms); };
+  const seq = (statuses: number[]) => { let i = 0; return (async () => res(statuses[Math.min(i++, statuses.length - 1)])) as any; };
+  assert.equal((await withRetry(seq([429, 200]), wait)({} as any)).status, 200);
+  assert.equal((await withRetry(seq([503, 200]), wait)({} as any)).status, 200);
+  assert.equal((await withRetry(seq([429, 429, 200]), wait)({} as any)).status, 429);
+  assert.equal((await withRetry(seq([404, 200]), wait)({} as any)).status, 404);
+  assert.deepEqual(waits, [500, 500, 500]);
+});
+
+test("browsableProjectKeys: one project failing (e.g. 429) skips only that project", async () => {
+  const call = (async (r: unknown, init?: { body?: string }) => {
+    const u = urlOf(r);
+    if (u.includes("/permissions/check")) {
+      const ids: number[] = JSON.parse(init!.body!).projectPermissions[0].projects;
+      return res(200, { projectPermissions: [{ permission: "BROWSE_PROJECTS", projects: ids, issues: [] }] });
+    }
+    if (u.includes("/project/BUSY")) return res(429);
+    if (u.includes("/project/BOOM")) throw new Error("network");
+    if (u.includes("/project/HD")) return res(200, { id: "10" });
+    if (u.includes("/project/ITS")) return res(200, { id: "20" });
+    return res(404);
+  }) as any;
+  const out = await browsableProjectKeys("u1", ["HD", "BUSY", "BOOM", "ITS", "GONE"], call);
+  assert.deepEqual([...out].sort(), ["HD", "ITS"]);
+});
+
+test("browsableIssueKeys: a failing batch hides only that batch", async () => {
+  const existing: Record<string, number> = {};
+  const keys = Array.from({ length: 150 }, (_, i) => `HD-${i + 1}`);
+  keys.forEach((k, i) => { existing[k] = i + 1; });
+  let fetchCalls = 0;
+  const base = browseJira(existing, keys.map((_, i) => i + 1));
+  const call = (async (r: unknown, init?: { body?: string }) => {
+    if (urlOf(r).includes("/issue/bulkfetch") && ++fetchCalls === 1) return res(500);
+    return base.call(r, init);
+  }) as any;
+  const out = await browsableIssueKeys("u1", keys, call);
+  assert.equal(out.size, 50);
+  assert.ok(out.has("HD-150"));
+  assert.ok(!out.has("HD-1"));
 });

@@ -26,6 +26,16 @@ export type JiraCall = (r: ReturnType<typeof route>, init?: { method?: string; h
 }>;
 const appCall: JiraCall = (r, init) => asApp().requestJira(r, init);
 
+/** Retries once on 429 or 5xx after a short pause, so one busy moment does not empty an answer. */
+export function withRetry(call: JiraCall, wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): JiraCall {
+  return async (r, init) => {
+    const first = await call(r, init);
+    if (first.status !== 429 && first.status < 500) return first;
+    await wait(500);
+    return call(r, init);
+  };
+}
+
 async function fieldInfo(): Promise<{ id: string; mode: "forge" | "select" } | null> {
   const store = createStore(kvsAdapter());
   const cfg = await store.getConfig();
@@ -465,21 +475,27 @@ export async function listSeedCommentBodies(issueKey: string): Promise<string[]>
  * Fails closed: empty accountId gives an empty set, and a key that does not resolve is left out.
  * API errors propagate so the caller can decide (the actions treat them as nothing browsable).
  */
-export async function browsableProjectKeys(accountId: string, projectKeys: string[]): Promise<Set<string>> {
+export async function browsableProjectKeys(accountId: string, projectKeys: string[], call: JiraCall = withRetry(appCall)): Promise<Set<string>> {
   const out = new Set<string>();
   if (!accountId || !projectKeys.length) return out;
+  // A project that cannot be looked up (missing, hidden, or Jira still busy after a retry) is skipped on its own,
+  // so one failure never empties the answer for every other project.
   const resolved = (
     await Promise.all(
       projectKeys.map(async (key) => {
-        const res = await asApp().requestJira(route`/rest/api/3/project/${key}`);
-        if (res.status === 404 || res.status === 403 || res.status === 401) return null;
-        const id = Number(((await jsonOrThrow(res, "get project")) as { id?: string }).id);
-        return Number.isFinite(id) ? { key, id } : null;
+        try {
+          const res = await call(route`/rest/api/3/project/${key}`);
+          if (!res.ok) return null;
+          const id = Number(((await res.json()) as { id?: string } | null)?.id);
+          return Number.isFinite(id) ? { key, id } : null;
+        } catch {
+          return null;
+        }
       }),
     )
   ).filter((p): p is { key: string; id: number } => p !== null);
   if (!resolved.length) return out;
-  const res = await asApp().requestJira(route`/rest/api/3/permissions/check`, {
+  const res = await call(route`/rest/api/3/permissions/check`, {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify({
@@ -501,12 +517,13 @@ const ISSUE_BATCH = 100;
  * exists; bulk fetch leaves deleted issues out. A key that comes back under another key (moved issue) is left out.
  * Fails closed: empty accountId, or any API error, gives an empty set.
  */
-export async function browsableIssueKeys(accountId: string, issueKeys: string[], call: JiraCall = appCall): Promise<Set<string>> {
+export async function browsableIssueKeys(accountId: string, issueKeys: string[], call: JiraCall = withRetry(appCall)): Promise<Set<string>> {
   const out = new Set<string>();
   const keys = [...new Set(issueKeys.filter((k) => typeof k === "string" && k !== ""))];
   if (!accountId || !keys.length) return out;
-  try {
-    for (let i = 0; i < keys.length; i += ISSUE_BATCH) {
+  // Each batch fails closed on its own: an error hides that batch's issues, not every issue.
+  for (let i = 0; i < keys.length; i += ISSUE_BATCH) {
+    try {
       const batch = keys.slice(i, i + ISSUE_BATCH);
       const wanted = new Set(batch);
       const fRes = await call(route`/rest/api/3/issue/bulkfetch`, {
@@ -528,9 +545,9 @@ export async function browsableIssueKeys(accountId: string, issueKeys: string[],
       });
       const granted = grantedIssueIds(await jsonOrThrow(pRes, "check permissions"), ["BROWSE_PROJECTS"]);
       for (const [id, key] of idToKey) if (granted.has(id)) out.add(key);
+    } catch {
+      continue;
     }
-  } catch {
-    return new Set();
   }
   return out;
 }
