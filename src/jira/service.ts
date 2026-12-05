@@ -491,3 +491,46 @@ export async function browsableProjectKeys(accountId: string, projectKeys: strin
   for (const p of resolved) if (hasProjectPermissions(body, p.id, ["BROWSE_PROJECTS"])) out.add(p.key);
   return out;
 }
+
+const ISSUE_BATCH = 100;
+
+/**
+ * Returns the subset of issueKeys the user can browse, checked per issue (asApp), so issue security levels count.
+ * Works in batches of 100: one bulk fetch to resolve issue IDs, then one permission check per batch.
+ * Bulk fetch (not JQL) resolves the IDs because strict JQL rejects the whole query when one key no longer
+ * exists; bulk fetch leaves deleted issues out. A key that comes back under another key (moved issue) is left out.
+ * Fails closed: empty accountId, or any API error, gives an empty set.
+ */
+export async function browsableIssueKeys(accountId: string, issueKeys: string[], call: JiraCall = appCall): Promise<Set<string>> {
+  const out = new Set<string>();
+  const keys = [...new Set(issueKeys.filter((k) => typeof k === "string" && k !== ""))];
+  if (!accountId || !keys.length) return out;
+  try {
+    for (let i = 0; i < keys.length; i += ISSUE_BATCH) {
+      const batch = keys.slice(i, i + ISSUE_BATCH);
+      const wanted = new Set(batch);
+      const fRes = await call(route`/rest/api/3/issue/bulkfetch`, {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ issueIdsOrKeys: batch, fields: ["project"] }),
+      });
+      const found = ((await jsonOrThrow(fRes, "bulk fetch issues")) as { issues?: Array<{ id?: string; key?: string }> } | null)?.issues;
+      const idToKey = new Map<number, string>();
+      for (const issue of Array.isArray(found) ? found : []) {
+        const id = Number(issue?.id);
+        if (typeof issue?.key === "string" && wanted.has(issue.key) && Number.isFinite(id) && id > 0) idToKey.set(id, issue.key);
+      }
+      if (!idToKey.size) continue;
+      const pRes = await call(route`/rest/api/3/permissions/check`, {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ accountId, projectPermissions: [{ permissions: ["BROWSE_PROJECTS"], issues: [...idToKey.keys()] }] }),
+      });
+      const granted = grantedIssueIds(await jsonOrThrow(pRes, "check permissions"), ["BROWSE_PROJECTS"]);
+      for (const [id, key] of idToKey) if (granted.has(id)) out.add(key);
+    }
+  } catch {
+    return new Set();
+  }
+  return out;
+}

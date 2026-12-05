@@ -17,6 +17,7 @@ function deps(ints: Intercept[] = [], hops: Hop[] = [], over: Partial<ActionDeps
       postInternalComment: async (k) => { calls.push(`comment:${k}`); },
       hasIssuePermissions: async (k, a, p) => { calls.push(`perm:${k}:${a}:${p.join("+")}`); return true; },
       browsableProjectKeys: async (_a, keys) => new Set(keys),
+      browsableIssueKeys: async (_a, keys) => new Set(keys),
       ...over,
     },
   };
@@ -143,6 +144,45 @@ test("getIntercept on a non-browsable project answers like not found", async () 
   const missing = await getIntercept({ issueKey: "HD-77" }, d, "u1");
   assert.equal(await getIntercept({ issueKey: "SEC-1" }, d, "u1"), missing.replace("HD-77", "SEC-1"));
   assert.match(await getIntercept({ issueKey: "SEC-1" }, d, "u1"), /^No data: no intercept recorded for SEC-1\.$/);
+});
+
+const HIDDEN = [...data, mk("HD-2", "2026-12-02T00:00:00Z")];
+const HIDDEN_HOPS = [...hops, hop("5", "HD-2", "Identity", "Access", "2026-12-02T00:00:00Z"), hop("6", "HD-2", "Access", "Identity", "2026-12-02T01:00:00Z"), hop("7", "HD-2", "Identity", "Access", "2026-12-02T02:00:00Z")];
+const hideHd2 = { browsableIssueKeys: async (_a: string, keys: string[]) => new Set(keys.filter((k) => k !== "HD-2")) };
+
+test("listBounces and teamPairStats exclude issues the caller cannot browse", async () => {
+  const { d } = deps(HIDDEN, HIDDEN_HOPS, hideHd2);
+  const out = await listBounces({}, d, "u1");
+  assert.match(out, /HD-1/);
+  assert.doesNotMatch(out, /HD-2/);
+  const stats = await teamPairStats({}, d, "u1");
+  assert.doesNotMatch(stats, /HD-2|Access/);
+  assert.match(stats, /Worst team pair: Desktop ↔ Network: 2 hops \(HD-1\)/);
+});
+
+test("read actions: issue lookup error fails closed", async () => {
+  const { d } = deps(data, hops, { browsableIssueKeys: async () => { throw new Error("boom"); } });
+  assert.equal(await listBounces({}, d, "u1"), "No bounces in the last 7 days.");
+  assert.match(await teamPairStats({}, d, "u1"), /^No data/);
+  assert.equal(await getIntercept({ issueKey: "HD-1" }, d, "u1"), "No data: no intercept recorded for HD-1.");
+});
+
+test("getIntercept on a hidden issue answers exactly like an unknown issue", async () => {
+  const { d } = deps(HIDDEN, HIDDEN_HOPS, hideHd2);
+  assert.equal(await getIntercept({ issueKey: "HD-2" }, d, "u1"), "No data: no intercept recorded for HD-2.");
+  const missing = await getIntercept({ issueKey: "HD-77" }, d, "u1");
+  assert.equal(await getIntercept({ issueKey: "HD-2" }, d, "u1"), missing.replace("HD-77", "HD-2"));
+});
+
+test("getIntercept drops evidence keys the caller cannot browse", async () => {
+  const ev = { ...proposal, evidence: [{ issueKey: "HD-9", team: "Identity", resolvedAt: "2026-11-01T00:00:00Z" }, { issueKey: "HD-8", team: "Identity", resolvedAt: "2026-11-01T00:00:00Z" }] };
+  const ints = [{ ...mk("HD-1", "2026-12-02T00:00:00Z"), proposal: ev }];
+  const some = deps(ints, hops, { browsableIssueKeys: async (_a, keys) => new Set(keys.filter((k) => k !== "HD-9")) });
+  const out = await getIntercept({ issueKey: "HD-1" }, some.d, "u1");
+  assert.match(out, /Evidence: HD-8 \(Identity\)$/);
+  assert.doesNotMatch(out, /HD-9/);
+  const none = deps(ints, hops, { browsableIssueKeys: async (_a, keys) => new Set(keys.filter((k) => k === "HD-1")) });
+  assert.match(await getIntercept({ issueKey: "HD-1" }, none.d, "u1"), /Evidence: None$/);
 });
 
 test("createExceptionBrief content excludes non-browsable projects", async () => {
