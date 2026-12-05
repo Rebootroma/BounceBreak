@@ -53,7 +53,7 @@ const App = () => {
 
   const { proposal } = intercept;
   const verbatimBanner =
-    intercept.briefKind === "verbatim" ? (
+    intercept.briefKind === "verbatim" && intercept.briefPosted !== false ? (
       <SectionMessage appearance="information"><Text>Brief used verbatim quotes (AI unavailable)</Text></SectionMessage>
     ) : null;
 
@@ -71,7 +71,7 @@ const App = () => {
         {briefMissing}
         {verbatimBanner}
         <Text weight="bold">{routed}</Text>
-        {intercept.briefKind ? (
+        {intercept.briefKind && intercept.briefPosted !== false ? (
           <Text>Brief: {intercept.briefKind === "ai" ? "AI-extracted" : "Verbatim"}</Text>
         ) : null}
         <Text>Re-bounced {intercept.rebounces} time(s) since the decision</Text>
