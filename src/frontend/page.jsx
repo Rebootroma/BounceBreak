@@ -71,16 +71,24 @@ const App = () => {
         <Stack space="space.200">
           <Inline space="space.200" shouldWrap>
             <Tile label="Caught" value={data.caught} keys={data.keys.caught} />
-            <Tile label="Prevented" value={data.prevented} keys={data.keys.prevented} />
+            <Tile label="Routed" value={data.prevented} keys={data.keys.prevented} />
             <Tile label="Dismissed" value={data.dismissed} keys={data.keys.dismissed} />
-            <Tile label="Re-bounced" value={data.rebounced} keys={data.keys.rebounced} />
+            <Tile label="Re-bounced after decision" value={data.rebounced} keys={data.keys.rebounced} />
           </Inline>
           {data.worstPair ? (
             <Stack space="space.050">
               <Text weight="bold">
-                Worst pair: {data.worstPair.a} ↔ {data.worstPair.b} ({data.worstPair.count})
+                Most frequent handoff pair: {data.worstPair.a} ↔ {data.worstPair.b} ({data.worstPair.count})
               </Text>
               <KeyLinks keys={data.worstPair.issueKeys} />
+            </Stack>
+          ) : null}
+          {data.loopPair ? (
+            <Stack space="space.050">
+              <Text weight="bold">
+                Most frequent loop: {data.loopPair.a} ↔ {data.loopPair.b} ({data.loopPair.count})
+              </Text>
+              <KeyLinks keys={data.loopPair.issueKeys} />
             </Stack>
           ) : null}
           {data.open.length > 0 ? (

@@ -1,9 +1,13 @@
 import type { Hop, Intercept, Team } from "../types";
 
 export type WorstPair = { a: Team; b: Team; count: number; issueKeys: string[] };
+/**
+ * worstPair: the most frequent handoff pair, counting every hop (one-off transfers included).
+ * loopPair: the pair seen most often in A → B → A sequences on one ticket.
+ */
 export type Stats = {
   caught: number; prevented: number; dismissed: number; rebounced: number;
-  worstPair: WorstPair | null; open: string[];
+  worstPair: WorstPair | null; loopPair: WorstPair | null; open: string[];
   keys: { caught: string[]; prevented: string[]; dismissed: string[]; rebounced: string[] };
 };
 
@@ -15,19 +19,34 @@ export function computeStats(
     return t >= range.from.getTime() && t <= range.to.getTime();
   };
   const ints = intercepts.filter((i) => inRange(i.createdAt));
-  const pairs = new Map<string, WorstPair>();
-  for (const h of hops.filter((x) => inRange(x.at))) {
-    const [a, b] = h.from < h.to ? [h.from, h.to] : [h.to, h.from];
+  const tally = (pairs: Map<string, WorstPair>, x: Team, y: Team, issueKey: string) => {
+    const [a, b] = x < y ? [x, y] : [y, x];
     const k = `${a}\u0000${b}`;
     const p = pairs.get(k) ?? { a, b, count: 0, issueKeys: [] };
     p.count++;
-    if (!p.issueKeys.includes(h.issueKey)) p.issueKeys.push(h.issueKey);
+    if (!p.issueKeys.includes(issueKey)) p.issueKeys.push(issueKey);
     pairs.set(k, p);
+  };
+  const top = (pairs: Map<string, WorstPair>) => {
+    let out: WorstPair | null = null;
+    for (const p of pairs.values()) if (!out || p.count > out.count) out = p;
+    return out;
+  };
+  const inRangeHops = hops.filter((x) => inRange(x.at));
+  const pairs = new Map<string, WorstPair>();
+  for (const h of inRangeHops) tally(pairs, h.from, h.to, h.issueKey);
+  const loops = new Map<string, WorstPair>();
+  const byIssue = new Map<string, Hop[]>();
+  for (const h of inRangeHops) byIssue.set(h.issueKey, [...(byIssue.get(h.issueKey) ?? []), h]);
+  for (const list of byIssue.values()) {
+    list.sort((x, y) => x.at.localeCompare(y.at));
+    for (let i = 1; i < list.length; i++) {
+      const [p, q] = [list[i - 1], list[i]];
+      if (p.to === q.from && q.to === p.from) tally(loops, p.from, p.to, q.issueKey);
+    }
   }
-  let worstPair: WorstPair | null = null;
-  for (const p of pairs.values()) {
-    if (!worstPair || p.count > worstPair.count) worstPair = p;
-  }
+  const worstPair = top(pairs);
+  const loopPair = top(loops);
   const keysOf = (f: (i: Intercept) => boolean) => ints.filter(f).map((i) => i.issueKey);
   const keys = {
     caught: keysOf(() => true),
@@ -42,6 +61,7 @@ export function computeStats(
     rebounced: keys.rebounced.length,
     keys,
     worstPair,
+    loopPair,
     open: ints.filter((i) => i.state === "open").map((i) => i.issueKey),
   };
 }

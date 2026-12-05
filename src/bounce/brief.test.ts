@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { customerInput, parseFacts, verbatimFacts, briefAdf, formatTime, needsFieldWrite, routingLine } from "./brief";
+import { customerInput, isOwnComment, parseFacts, verbatimFacts, briefAdf, formatTime, needsFieldWrite, routingLine } from "./brief";
 import { extractFacts } from "./llm";
 import type { CustomerText, Hop } from "../types";
 
@@ -10,6 +10,7 @@ const comments = [
   { id: "c2", created: "2026-12-01T11:00:00.000Z", public: false, authorAccountId: "agent", text: "internal note" },
   { id: "c3", created: "2026-12-01T12:00:00.000Z", public: true, authorAccountId: "app", text: "BounceBreak handoff brief Network → Desktop" },
   { id: "c5", created: "2026-12-01T12:30:00.000Z", public: true, authorAccountId: "app", text: "BounceBreak SLA exception brief Summary" },
+  { id: "c7", created: "2026-12-01T12:35:00.000Z", public: true, authorAccountId: "app", text: "BounceBreak handoff exception brief Summary" },
   { id: "c6", created: "2026-12-01T12:40:00.000Z", public: true, authorAccountId: "app", text: "I'm on macOS 15.1." },
   { id: "c4", created: "2026-12-01T13:00:00.000Z", public: true, authorAccountId: "cust", text: "Still failing" },
 ];
@@ -27,6 +28,13 @@ test("customerInput drops internal and own-brief comments, keeps app-authored cu
   assert.deepEqual(out.map((c) => c.id), ["c4", "c6", "c1", "description"]);
   assert.equal(out[3].source, "description");
   assert.equal(out[3].at, issue.created);
+});
+
+test("isOwnComment recognises current and legacy headers", () => {
+  assert.equal(isOwnComment("  BounceBreak handoff brief x"), true);
+  assert.equal(isOwnComment("BounceBreak handoff exception brief"), true);
+  assert.equal(isOwnComment("BounceBreak SLA exception brief"), true);
+  assert.equal(isOwnComment("My VPN is down"), false);
 });
 
 test("customerInput skips null description", () => {
@@ -97,14 +105,15 @@ test("briefAdf verbatim", () => {
   assert.ok(lines.includes("BounceBreak handoff brief"));
   assert.ok(lines.includes("Network → Desktop → Network"));
   assert.ok(lines.includes("Routed to Network — 4 of 5 similar"));
-  assert.ok(lines.includes("Customer said (verbatim)"));
+  assert.ok(lines.includes("Quoted from the request and public replies (verbatim)"));
   assert.ok(lines.includes("VPN fails (description 09:05 UTC)"));
 });
 
 test("briefAdf ai", () => {
   const facts = [{ text: "Windows 11", sourceId: "c1", at: "2026-12-01T10:00:00.000Z" }];
   const lines = flat(briefAdf({ hops, routedTo: "Network", facts, kind: "ai", routing: "Routed to Network — w" }));
-  assert.ok(lines.includes("Customer already answered (don't re-ask)"));
+  assert.ok(lines.includes("Already in the request and public replies (don't re-ask)"));
+  assert.ok(!lines.some((l) => l.startsWith("Customer")));
   assert.ok(lines.includes("AI-extracted"));
   assert.ok(lines.includes("Windows 11 (comment 10:00 UTC)"));
 });
