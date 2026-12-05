@@ -1,5 +1,5 @@
 import { toAdfParagraph } from "../jira/rest";
-import { EXCEPTION_BRIEF_HEADER } from "./exception-brief";
+import { EXCEPTION_BRIEF_HEADER, LEGACY_EXCEPTION_BRIEF_HEADERS } from "./exception-brief";
 import type { CustomerText, Fact, Hop, Team } from "../types";
 
 const MAX_FACTS = 6;
@@ -9,11 +9,18 @@ type IssueLike = { description: string | null; created: string };
 type CommentLike = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
 
 export const BRIEF_HEADER = "BounceBreak handoff brief";
+const OWN_HEADERS: readonly string[] = [BRIEF_HEADER, EXCEPTION_BRIEF_HEADER, ...LEGACY_EXCEPTION_BRIEF_HEADERS];
+
+/** True when a comment starts with one of the app's own headers (current or earlier versions). */
+export const isOwnComment = (text: string): boolean => {
+  const t = text.trimStart();
+  return OWN_HEADERS.some((h) => t.startsWith(h));
+};
 
 /** Own output (handoff or exception brief) is never customer input; author is not checked because seeded customer comments are app-authored. */
 export function customerInput(issue: IssueLike, comments: CommentLike[]): CustomerText[] {
   const items: CustomerText[] = comments
-    .filter((c) => c.public && c.text.trim() !== "" && !c.text.trimStart().startsWith(BRIEF_HEADER) && !c.text.trimStart().startsWith(EXCEPTION_BRIEF_HEADER))
+    .filter((c) => c.public && c.text.trim() !== "" && !isOwnComment(c.text))
     .map((c) => ({ id: c.id, at: c.created, text: c.text, source: "comment" as const }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   if (issue.description && issue.description.trim() !== "") {
@@ -94,9 +101,9 @@ export function briefAdf(args: { hops: Hop[]; routedTo: Team; facts: Fact[]; kin
   if (chain) content.push(toAdfParagraph(chain));
   content.push(toAdfParagraph(routing));
   if (kind === "ai") {
-    content.push(heading("Customer already answered (don't re-ask)"), toAdfParagraph("AI-extracted"));
+    content.push(heading("Already in the request and public replies (don't re-ask)"), toAdfParagraph("AI-extracted"));
   } else {
-    content.push(heading("Customer said (verbatim)"));
+    content.push(heading("Quoted from the request and public replies (verbatim)"));
   }
   for (const f of facts) {
     const source = f.sourceId === "description" ? "description" : "comment";
