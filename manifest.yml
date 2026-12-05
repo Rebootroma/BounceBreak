@@ -57,6 +57,14 @@ modules:
         - team-pair-stats
         - get-intercept
         - create-exception-brief
+  rovo:mcp:
+    - key: bouncebreak-mcp
+      name: BounceBreak MCP
+      tools:
+        - list-bounces
+        - team-pair-stats
+        - get-intercept
+        - create-exception-brief
   action:
     - key: list-bounces
       name: List bounces

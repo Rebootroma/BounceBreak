@@ -50,6 +50,20 @@ Every number cites issue keys. If there is no data, it says "No data".
 
 The exception brief is posted only as an internal comment, on an issue key you confirm. There is no Confluence output.
 
+## MCP tools
+
+BounceBreak exposes the same four actions as tools through the Atlassian MCP server (`rovo:mcp` module "BounceBreak MCP"):
+
+- `list-bounces`, `team-pair-stats` and `get-intercept` are read-only.
+- `create-exception-brief` posts the brief as an internal comment. It checks that the calling user can browse the project and add comments on that issue.
+
+To use them:
+
+- **In Rovo Studio:** create a custom agent and add the BounceBreak MCP tools.
+- **In a third-party MCP client:** connect the Atlassian MCP server and enable the BounceBreak tools.
+
+[skills/bouncebreak/SKILL.md](skills/bouncebreak/SKILL.md) is an open-source skill file you can add to that agent. It lists each tool, its inputs and the citation rules.
+
 ## How it works
 
 - A trigger listens for `avi:jira:updated:issue`. When Owning team changes between two non-empty teams, it records a hop.
