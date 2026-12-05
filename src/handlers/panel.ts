@@ -179,10 +179,10 @@ export type ContextStatus = { status?: { type: "lozenge"; value: { label: string
 /** Lozenge for the issue-view context item: intercept state first, then the hop count. No hops -> no status. */
 export function contextStatus(hops: Hop[], intercept: Intercept | null): ContextStatus {
   const lozenge = (label: string, type: "removed" | "success" | "default" | "inprogress"): ContextStatus => ({ status: { type: "lozenge", value: { label, type } } });
-  if (intercept?.state === "open") return lozenge(`Bounced ${hops.length}×`, "removed");
+  if (intercept?.state === "open") return lozenge(hops.length >= 2 ? `Bounced ${hops.length}×` : "Bounced", "removed");
   if (intercept?.state === "prevented" || intercept?.state === "prevented-manual") return lozenge("Routed", "success");
   if (intercept?.state === "dismissed") return lozenge("Dismissed", "default");
-  if (hops.length === 1) return lozenge("1 hop", "inprogress");
+  if (hops.length >= 1) return lozenge(hops.length === 1 ? "1 hop" : `${hops.length} hops`, "inprogress");
   return {};
 }
 
