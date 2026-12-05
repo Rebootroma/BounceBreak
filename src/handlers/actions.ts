@@ -4,11 +4,12 @@ import { toAdfParagraph } from "../jira/rest";
 import type { Hop, Intercept } from "../types";
 
 export type ActionDeps = {
-  store: { listIntercepts(): Promise<Intercept[]>; listAllHops(): Promise<Hop[]>; getIntercept(k: string): Promise<Intercept | undefined> };
+  store: { listIntercepts(projectKey?: string): Promise<Intercept[]>; listAllHops(projectKey?: string): Promise<Hop[]>; getIntercept(k: string): Promise<Intercept | undefined> };
   now: () => Date;
   jira: {
     postInternalComment(issueKey: string, adf: object): Promise<void>;
     hasIssuePermissions(issueKey: string, accountId: string, permissions: readonly string[]): Promise<boolean>;
+    browsableProjectKeys(accountId: string, projectKeys: string[]): Promise<Set<string>>;
   };
 };
 
@@ -20,10 +21,26 @@ export function cleanDays(v: unknown, dflt: number): number {
   return typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 365 ? n : dflt;
 }
 
-async function load(days: number, deps: ActionDeps) {
+const projectOf = (issueKey: string) => issueKey.slice(0, issueKey.indexOf("-"));
+
+// Fails closed: no accountId or a lookup error means no project is browsable.
+async function browsable(deps: ActionDeps, accountId: string | undefined, keys: string[]): Promise<Set<string>> {
+  if (!accountId || !keys.length) return new Set();
+  try {
+    return await deps.jira.browsableProjectKeys(accountId, keys);
+  } catch {
+    return new Set();
+  }
+}
+
+// Reads only the projects the asking user can browse. Candidate projects come from the intercept list.
+async function load(days: number, deps: ActionDeps, accountId: string | undefined) {
   const to = deps.now();
   const from = new Date(to.getTime() - days * DAY);
-  const [all, allHops] = await Promise.all([deps.store.listIntercepts(), deps.store.listAllHops()]);
+  const candidates = await deps.store.listIntercepts();
+  const ok = await browsable(deps, accountId, [...new Set(candidates.map((i) => projectOf(i.issueKey)))]);
+  const all = candidates.filter((i) => ok.has(projectOf(i.issueKey)));
+  const allHops = (await Promise.all([...ok].map((k) => deps.store.listAllHops(k)))).flat();
   const inR = (iso: string) => Date.parse(iso) >= from.getTime() && Date.parse(iso) <= to.getTime();
   const intercepts = all.filter((i) => inR(i.createdAt)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // Chains and idle minutes use every hop of a ticket; the range only picks intercepts and feeds stats.
@@ -32,28 +49,31 @@ async function load(days: number, deps: ActionDeps) {
 
 const hopsFor = (hops: Hop[], key: string) => hops.filter((h) => h.issueKey === key).sort((a, b) => a.at.localeCompare(b.at));
 
-export async function listBounces(input: { days?: unknown }, deps: ActionDeps): Promise<string> {
+export async function listBounces(input: { days?: unknown }, deps: ActionDeps, accountId?: string): Promise<string> {
   const days = cleanDays(input?.days, 7);
-  const { intercepts, hops } = await load(days, deps);
+  const { intercepts, hops } = await load(days, deps, accountId);
   if (!intercepts.length) return `No bounces in the last ${days} days.`;
   return intercepts
     .map((i) => `${i.issueKey}: ${chainOf(hopsFor(hops, i.issueKey)) || "no hops recorded"} — ${i.state}`)
     .join("\n");
 }
 
-export async function teamPairStats(input: { days?: unknown }, deps: ActionDeps): Promise<string> {
+export async function teamPairStats(input: { days?: unknown }, deps: ActionDeps, accountId?: string): Promise<string> {
   const days = cleanDays(input?.days, 30);
-  const { intercepts, stats } = await load(days, deps);
+  const { intercepts, stats } = await load(days, deps, accountId);
   if (!intercepts.length && !stats.worstPair) return `No data: no bounces or handoffs in the last ${days} days.`;
   return [...summaryLines(stats, intercepts), `Worst team pair: ${worstPairLine(stats)}`].join("\n");
 }
 
-export async function getIntercept(input: { issueKey?: unknown }, deps: ActionDeps): Promise<string> {
+export async function getIntercept(input: { issueKey?: unknown }, deps: ActionDeps, accountId?: string): Promise<string> {
   const key = typeof input?.issueKey === "string" ? input.issueKey.trim() : "";
   if (!KEY_RE.test(key)) return "Invalid issue key.";
+  const notFound = `No data: no intercept recorded for ${key}.`;
+  // A project the user cannot browse answers exactly like a missing intercept.
+  if (!(await browsable(deps, accountId, [projectOf(key)])).has(projectOf(key))) return notFound;
   const i = await deps.store.getIntercept(key);
-  if (!i) return `No data: no intercept recorded for ${key}.`;
-  const hops = (await deps.store.listAllHops()).filter((h) => h.issueKey === key).sort((a, b) => a.at.localeCompare(b.at));
+  if (!i) return notFound;
+  const hops = (await deps.store.listAllHops(projectOf(key))).filter((h) => h.issueKey === key).sort((a, b) => a.at.localeCompare(b.at));
   const p = i.proposal;
   return [
     `${key}: ${chainOf(hops) || "no hops recorded"}`,
@@ -85,7 +105,7 @@ export async function createExceptionBrief(input: { days?: unknown; issueKey?: u
   }
   if (!allowed) return refusal;
   const days = cleanDays(input?.days, 30);
-  const { intercepts, hops, stats, from, to } = await load(days, deps);
+  const { intercepts, hops, stats, from, to } = await load(days, deps, accountId);
   try {
     await deps.jira.postInternalComment(issueKey, markdownToAdf(exceptionBriefMarkdown(stats, intercepts, hops, { days, from, to })));
   } catch (e) {

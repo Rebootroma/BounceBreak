@@ -3,6 +3,8 @@ import type { Hop, Intercept } from "../types";
 export type Kv = {
   get<T>(k: string): Promise<T | undefined>;
   set(k: string, v: unknown): Promise<void>;
+  /** Writes only when the key is absent. Returns false when the key already exists. */
+  setIfAbsent(k: string, v: unknown): Promise<boolean>;
   listByPrefix<T>(p: string): Promise<Array<{ key: string; value: T }>>;
 };
 
@@ -18,6 +20,18 @@ export function kvsAdapter(): Kv {
     async set(k: string, v: unknown) {
       const { kvs } = await import("@forge/kvs");
       await kvs.set(k, v as any);
+    },
+    async setIfAbsent(k: string, v: unknown) {
+      const { kvs, ForgeKvsAPIError } = await import("@forge/kvs");
+      try {
+        await kvs.set(k, v as any, { keyPolicy: "FAIL_IF_EXISTS" });
+        return true;
+      } catch (e) {
+        // The conflict error code is not documented in @forge/kvs, so catch only ForgeKvsAPIError
+        // and confirm the key really exists. Anything else is rethrown.
+        if (e instanceof ForgeKvsAPIError && (await kvs.get(k)) !== undefined) return false;
+        throw e;
+      }
     },
     async listByPrefix<T>(p: string) {
       const { kvs, WhereConditions } = await import("@forge/kvs");
@@ -39,14 +53,11 @@ const hopKey = (issueKey: string, id: string) => `hop:${issueKey}:${id}`;
 const intKey = (issueKey: string) => `int:${issueKey}`;
 const byAt = (a: Hop, b: Hop) => a.at.localeCompare(b.at);
 
-// Note: get-then-set is not atomic; acceptable at demo volume.
 export function createStore(kv: Kv) {
   return {
     async appendHop(h: Hop): Promise<boolean> {
       const k = hopKey(h.issueKey, h.id);
-      if ((await kv.get<Hop>(k)) !== undefined) return false;
-      await kv.set(k, h);
-      return true;
+      return kv.setIfAbsent(k, h);
     },
     async getHops(issueKey: string): Promise<Hop[]> {
       const rows = await kv.listByPrefix<Hop>(`hop:${issueKey}:`);
@@ -54,9 +65,7 @@ export function createStore(kv: Kv) {
     },
     async createInterceptIfAbsent(i: Intercept): Promise<boolean> {
       const k = intKey(i.issueKey);
-      if ((await kv.get<Intercept>(k)) !== undefined) return false;
-      await kv.set(k, i);
-      return true;
+      return kv.setIfAbsent(k, i);
     },
     getIntercept(issueKey: string): Promise<Intercept | undefined> {
       return kv.get<Intercept>(intKey(issueKey));
@@ -64,11 +73,12 @@ export function createStore(kv: Kv) {
     saveIntercept(i: Intercept): Promise<void> {
       return kv.set(intKey(i.issueKey), i);
     },
-    async listIntercepts(): Promise<Intercept[]> {
-      return (await kv.listByPrefix<Intercept>("int:")).map((r) => r.value);
+    // The trailing "-" keeps project IT from matching ITS-1.
+    async listIntercepts(projectKey?: string): Promise<Intercept[]> {
+      return (await kv.listByPrefix<Intercept>(projectKey ? `int:${projectKey}-` : "int:")).map((r) => r.value);
     },
-    async listAllHops(): Promise<Hop[]> {
-      return (await kv.listByPrefix<Hop>("hop:")).map((r) => r.value).sort(byAt);
+    async listAllHops(projectKey?: string): Promise<Hop[]> {
+      return (await kv.listByPrefix<Hop>(projectKey ? `hop:${projectKey}-` : "hop:")).map((r) => r.value).sort(byAt);
     },
     async getConfig(): Promise<Config> {
       return (await kv.get<Config>("config")) ?? {};
