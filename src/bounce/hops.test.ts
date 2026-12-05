@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractHop, hopId, normalizeTeam } from "./hops";
+import { extractHop, handoffTitle, hopId, isOwnershipLoop, normalizeTeam } from "./hops";
 
 const issue = { id: "10001", key: "HELP-1", fields: { updated: "2026-12-01T10:00:00.000Z" } };
 const ev = (from: string | null, to: string | null, extra: object = {}) => ({
@@ -72,4 +72,19 @@ test("normalizeTeam tolerates undefined and non-strings", () => {
   assert.equal(normalizeTeam(undefined), null);
   assert.equal(normalizeTeam(5), null);
   assert.equal(normalizeTeam(""), null);
+});
+
+const chain = (...teams: string[]) => teams.slice(1).map((to, i) => ({ from: teams[i], to }));
+
+test("isOwnershipLoop: true when the chain returns to a team it had", () => {
+  assert.equal(isOwnershipLoop(chain("Network", "Desktop", "Network")), true);
+  assert.equal(isOwnershipLoop(chain("Network", "Desktop", "Identity", "Network")), true);
+  assert.equal(isOwnershipLoop(chain("Network", "Desktop", "Identity", "Desktop")), true);
+  assert.equal(isOwnershipLoop(chain("Network", "Desktop", "Identity")), false);
+  assert.equal(isOwnershipLoop([]), false);
+});
+
+test("handoffTitle by chain shape", () => {
+  assert.equal(handoffTitle(chain("Network", "Desktop", "Network")), "Ownership loop detected");
+  assert.equal(handoffTitle(chain("Network", "Desktop", "Identity")), "Multiple handoffs detected");
 });

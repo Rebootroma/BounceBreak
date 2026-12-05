@@ -42,3 +42,19 @@ export function extractHop(event: HopEvent, fieldId: string): Hop | null {
     at,
   };
 }
+
+/** True when the hop chain returns to a team the ticket already had (A → B → A, or A → B → C → A). */
+export function isOwnershipLoop(hops: Pick<Hop, "from" | "to">[]): boolean {
+  if (!hops.length) return false;
+  const seen = new Set<Team>([hops[0].from]);
+  for (const h of hops) {
+    if (seen.has(h.to)) return true;
+    seen.add(h.to);
+  }
+  return false;
+}
+
+/** Card title by chain shape. */
+export function handoffTitle(hops: Pick<Hop, "from" | "to">[]): string {
+  return isOwnershipLoop(hops) ? "Ownership loop detected" : "Multiple handoffs detected";
+}
