@@ -9,6 +9,7 @@ function fakeKv(): Kv {
     async get<T>(k: string) { return m.get(k) as T | undefined; },
     async set(k: string, v: unknown) { m.set(k, v); },
     async setIfAbsent(k: string, v: unknown) { if (m.has(k)) return false; m.set(k, v); return true; },
+    async delete(k: string) { m.delete(k); },
     async listByPrefix<T>(p: string) {
       return [...m.entries()].filter(([k]) => k.startsWith(p)).map(([key, value]) => ({ key, value: value as T }));
     },
@@ -71,6 +72,20 @@ test("scoped reads use the project prefix with a trailing dash", async () => {
   assert.deepEqual((await s.listAllHops("IT")).map((h) => h.issueKey), ["IT-1"]);
   assert.equal((await s.listIntercepts()).length, 2);
   assert.equal((await s.listAllHops()).length, 2);
+});
+
+test("claimDecision is set-if-absent on dec:{issueKey}; releaseDecision frees it", async () => {
+  const kv = fakeKv();
+  const s = createStore(kv);
+  assert.equal(await s.claimDecision("JSM-1", { accountId: "a", at: "t1" }), true);
+  assert.equal(await s.claimDecision("JSM-1", { accountId: "b", at: "t2" }), false);
+  assert.deepEqual(await kv.get("dec:JSM-1"), { accountId: "a", at: "t1" });
+  assert.equal(await s.claimDecision("JSM-2", { accountId: "b", at: "t2" }), true);
+  await s.releaseDecision("JSM-1");
+  assert.equal(await kv.get("dec:JSM-1"), undefined);
+  assert.equal(await s.claimDecision("JSM-1", { accountId: "b", at: "t3" }), true);
+  // Claims are not intercept or hop records.
+  assert.equal((await s.listIntercepts()).length, 0);
 });
 
 test("setIfAbsent returns false on an existing key and keeps the old value", async () => {
