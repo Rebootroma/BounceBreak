@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSeedRequest, hasIssuePermissions, listRequestTypes, mapPlatformComment, mapServiceDeskComment } from "./service";
+import { browsableIssueKeys, createSeedRequest, hasIssuePermissions, listRequestTypes, mapPlatformComment, mapServiceDeskComment } from "./service";
 
 type Call = { url: string; body: any };
 const res = (status: number, json: unknown = {}) => ({
@@ -122,4 +122,61 @@ test("hasIssuePermissions fails closed on errors and missing data", async () => 
   assert.equal(await hasIssuePermissions("HD-1", "u1", ["EDIT_ISSUES"], noId as any), false);
   const boom = async () => { throw new Error("network"); };
   assert.equal(await hasIssuePermissions("HD-1", "u1", ["EDIT_ISSUES"], boom as any), false);
+});
+
+// Fake Jira for browsableIssueKeys: existing issues (key -> id) and the issue IDs the user may browse.
+function browseJira(existing: Record<string, number>, granted: number[], fail?: "fetch" | "perm") {
+  const fetches: string[][] = [];
+  const checks: number[][] = [];
+  const call = async (r: unknown, init?: { body?: string }) => {
+    const u = urlOf(r);
+    const body = JSON.parse(init?.body ?? "{}");
+    if (u.includes("/issue/bulkfetch")) {
+      if (fail === "fetch") return res(500);
+      fetches.push(body.issueIdsOrKeys);
+      const issues = body.issueIdsOrKeys.filter((k: string) => k in existing).map((k: string) => ({ id: String(existing[k]), key: k }));
+      return res(200, { issues, issueErrors: [] });
+    }
+    if (u.includes("/permissions/check")) {
+      if (fail === "perm") return res(503);
+      const ids: number[] = body.projectPermissions[0].issues;
+      checks.push(ids);
+      return res(200, { projectPermissions: [{ permission: "BROWSE_PROJECTS", projects: [], issues: ids.filter((id) => granted.includes(id)) }] });
+    }
+    return res(404);
+  };
+  return { call: call as any, fetches, checks };
+}
+
+test("browsableIssueKeys keeps only granted issues; deleted keys drop out", async () => {
+  const j = browseJira({ "HD-1": 1, "HD-2": 2, "SEC-1": 3 }, [1, 3]);
+  const out = await browsableIssueKeys("u1", ["HD-1", "HD-2", "SEC-1", "HD-404", "HD-1"], j.call);
+  assert.deepEqual([...out].sort(), ["HD-1", "SEC-1"]);
+  assert.deepEqual(j.fetches, [["HD-1", "HD-2", "SEC-1", "HD-404"]]);
+  assert.deepEqual(j.checks, [[1, 2, 3]]);
+});
+
+test("browsableIssueKeys batches by 100", async () => {
+  const keys = Array.from({ length: 250 }, (_, i) => `HD-${i + 1}`);
+  const existing = Object.fromEntries(keys.map((k, i) => [k, i + 1]));
+  const j = browseJira(existing, keys.map((_, i) => i + 1));
+  const out = await browsableIssueKeys("u1", keys, j.call);
+  assert.equal(out.size, 250);
+  assert.deepEqual(j.fetches.map((b) => b.length), [100, 100, 50]);
+  assert.deepEqual(j.checks.map((b) => b.length), [100, 100, 50]);
+});
+
+test("browsableIssueKeys fails closed", async () => {
+  assert.equal((await browsableIssueKeys("", ["HD-1"], browseJira({ "HD-1": 1 }, [1]).call)).size, 0);
+  assert.equal((await browsableIssueKeys("u1", [], browseJira({}, []).call)).size, 0);
+  assert.equal((await browsableIssueKeys("u1", ["HD-1"], browseJira({ "HD-1": 1 }, [1], "fetch").call)).size, 0);
+  assert.equal((await browsableIssueKeys("u1", ["HD-1"], browseJira({ "HD-1": 1 }, [1], "perm").call)).size, 0);
+  // A later batch failing empties the whole answer.
+  const keys = Array.from({ length: 150 }, (_, i) => `HD-${i + 1}`);
+  let n = 0;
+  const flaky = async (r: unknown, init?: { body?: string }) => {
+    if (urlOf(r).includes("/issue/bulkfetch") && ++n === 2) throw new Error("network");
+    return browseJira(Object.fromEntries(keys.map((k, i) => [k, i + 1])), keys.map((_, i) => i + 1)).call(r, init);
+  };
+  assert.equal((await browsableIssueKeys("u1", keys, flaky as any)).size, 0);
 });

@@ -21,7 +21,7 @@ const ACCT = "acct-1";
 const hop = (id: string, from: string, to: string, at: string) =>
   ({ id, issueKey: KEY, from, to, actorAccountId: null, at });
 
-async function setup(opts: { keep?: boolean; llm?: "ok" | "fail"; currentTeam?: Team | null; allowed?: boolean } = {}) {
+async function setup(opts: { keep?: boolean; llm?: "ok" | "fail"; currentTeam?: Team | null; allowed?: boolean; visible?: (keys: string[]) => Set<string> } = {}) {
   const store = createStore(fakeKv());
   await store.setConfig({ fieldId: "customfield_10100", fieldMode: "forge" });
   await store.appendHop(hop("c1", "Network", "Desktop", "2026-11-02T00:00:00Z"));
@@ -44,6 +44,7 @@ async function setup(opts: { keep?: boolean; llm?: "ok" | "fail"; currentTeam?: 
     async getComments() { return []; },
     async setOwningTeam(...a: unknown[]) { calls.set.push(a); },
     async postInternalComment(...a: unknown[]) { calls.posted.push(a); },
+    async browsableIssueKeys(_a: string, keys: string[]) { return opts.visible ? opts.visible(keys) : new Set(keys); },
   };
   const chat = (async () => {
     if (opts.llm === "fail") throw new Error("down");
@@ -109,6 +110,31 @@ test("getPanelState returns hops, intercept and teams", async () => {
   assert.equal(s.hops.length, 2);
   assert.equal(s.intercept?.state, "open");
   assert.deepEqual(s.teams, ["Network", "Desktop", "Identity", "Access"]);
+});
+
+const EVIDENCE = [
+  { issueKey: "JSM-7", team: "Access", resolvedAt: "2026-10-01T00:00:00Z" },
+  { issueKey: "SEC-3", team: "Access", resolvedAt: "2026-10-02T00:00:00Z" },
+];
+
+test("getPanelState drops evidence the viewer cannot browse, store unchanged", async () => {
+  const { deps, store } = await setup({ visible: (keys) => new Set(keys.filter((k) => k !== "SEC-3")) });
+  const cur = (await store.getIntercept(KEY))!;
+  await store.saveIntercept({ ...cur, proposal: { ...cur.proposal, evidence: EVIDENCE } });
+  const s = await getPanelState(KEY, deps, ACCT);
+  assert.deepEqual(s.intercept?.proposal.evidence.map((e) => e.issueKey), ["JSM-7"]);
+  assert.equal((await store.getIntercept(KEY))?.proposal.evidence.length, 2);
+});
+
+test("getPanelState evidence fails closed without accountId or on a lookup error", async () => {
+  const { deps, store } = await setup({ visible: () => { throw new Error("boom"); } });
+  const cur = (await store.getIntercept(KEY))!;
+  await store.saveIntercept({ ...cur, proposal: { ...cur.proposal, evidence: EVIDENCE } });
+  assert.deepEqual((await getPanelState(KEY, deps, ACCT)).intercept?.proposal.evidence, []);
+  const open = await setup();
+  const c2 = (await open.store.getIntercept(KEY))!;
+  await open.store.saveIntercept({ ...c2, proposal: { ...c2.proposal, evidence: EVIDENCE } });
+  assert.deepEqual((await getPanelState(KEY, open.deps)).intercept?.proposal.evidence, []);
 });
 
 test("formatDuration", () => {

@@ -10,6 +10,7 @@ export type ActionDeps = {
     postInternalComment(issueKey: string, adf: object): Promise<void>;
     hasIssuePermissions(issueKey: string, accountId: string, permissions: readonly string[]): Promise<boolean>;
     browsableProjectKeys(accountId: string, projectKeys: string[]): Promise<Set<string>>;
+    browsableIssueKeys(accountId: string, issueKeys: string[]): Promise<Set<string>>;
   };
 };
 
@@ -33,14 +34,28 @@ async function browsable(deps: ActionDeps, accountId: string | undefined, keys: 
   }
 }
 
-// Reads only the projects the asking user can browse. Candidate projects come from the intercept list.
+// Issue-level filter on top of the project filter. Fails closed: no accountId or a lookup error means no issue is browsable.
+async function browsableIssues(deps: ActionDeps, accountId: string | undefined, keys: string[]): Promise<Set<string>> {
+  if (!accountId || !keys.length) return new Set();
+  try {
+    return await deps.jira.browsableIssueKeys(accountId, [...new Set(keys)]);
+  } catch {
+    return new Set();
+  }
+}
+
+// Reads only the projects the asking user can browse, then only the issues they can browse in them.
+// Candidate projects come from the intercept list.
 async function load(days: number, deps: ActionDeps, accountId: string | undefined) {
   const to = deps.now();
   const from = new Date(to.getTime() - days * DAY);
   const candidates = await deps.store.listIntercepts();
   const ok = await browsable(deps, accountId, [...new Set(candidates.map((i) => projectOf(i.issueKey)))]);
-  const all = candidates.filter((i) => ok.has(projectOf(i.issueKey)));
-  const allHops = (await Promise.all([...ok].map((k) => deps.store.listAllHops(k)))).flat();
+  const inProjects = candidates.filter((i) => ok.has(projectOf(i.issueKey)));
+  const projectHops = (await Promise.all([...ok].map((k) => deps.store.listAllHops(k)))).flat();
+  const visible = await browsableIssues(deps, accountId, [...inProjects.map((i) => i.issueKey), ...projectHops.map((h) => h.issueKey)]);
+  const all = inProjects.filter((i) => visible.has(i.issueKey));
+  const allHops = projectHops.filter((h) => visible.has(h.issueKey));
   const inR = (iso: string) => Date.parse(iso) >= from.getTime() && Date.parse(iso) <= to.getTime();
   const intercepts = all.filter((i) => inR(i.createdAt)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // Chains and idle minutes use every hop of a ticket; the range only picks intercepts and feeds stats.
@@ -73,13 +88,17 @@ export async function getIntercept(input: { issueKey?: unknown }, deps: ActionDe
   if (!(await browsable(deps, accountId, [projectOf(key)])).has(projectOf(key))) return notFound;
   const i = await deps.store.getIntercept(key);
   if (!i) return notFound;
-  const hops = (await deps.store.listAllHops(projectOf(key))).filter((h) => h.issueKey === key).sort((a, b) => a.at.localeCompare(b.at));
   const p = i.proposal;
+  // One check covers the issue itself and its evidence. A hidden issue answers like a missing intercept.
+  const visible = await browsableIssues(deps, accountId, [key, ...p.evidence.map((e) => e.issueKey)]);
+  if (!visible.has(key)) return notFound;
+  const evidence = p.evidence.filter((e) => visible.has(e.issueKey));
+  const hops = (await deps.store.listAllHops(projectOf(key))).filter((h) => h.issueKey === key).sort((a, b) => a.at.localeCompare(b.at));
   return [
     `${key}: ${chainOf(hops) || "no hops recorded"}`,
     `State: ${i.state}`,
     `Proposal: ${p.keep ? `keep with current team` : p.team ? `route to ${p.team}` : "no proposal"} — ${p.why || "no reason recorded"}`,
-    `Evidence: ${p.evidence.length ? p.evidence.map((e) => `${e.issueKey} (${e.team})`).join(", ") : "None"}`,
+    `Evidence: ${evidence.length ? evidence.map((e) => `${e.issueKey} (${e.team})`).join(", ") : "None"}`,
   ].join("\n");
 }
 

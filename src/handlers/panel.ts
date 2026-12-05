@@ -9,7 +9,7 @@ export type PanelDeps = {
   jira: Pick<
     typeof service,
     | "getIssueContext" | "getComments" | "findOwningTeamFieldId"
-    | "setOwningTeam" | "postInternalComment" | "hasIssuePermissions"
+    | "setOwningTeam" | "postInternalComment" | "hasIssuePermissions" | "browsableIssueKeys"
   >;
   chat: LlmDeps["chat"];
   now: () => Date;
@@ -25,9 +25,27 @@ export function formatDuration(fromIso: string, toIso: string): string {
   return `${Math.floor(mins / (24 * 60))} d`;
 }
 
-export async function getPanelState(issueKey: string, deps: PanelDeps): Promise<PanelState> {
+/**
+ * The intercept as the viewer may see it: evidence limited to issues they can browse. The stored record is unchanged.
+ * Fails closed: no accountId or a lookup error leaves no evidence.
+ */
+async function forViewer(intercept: Intercept, deps: PanelDeps, accountId: string | undefined): Promise<Intercept> {
+  const keys = [...new Set(intercept.proposal.evidence.map((e) => e.issueKey))];
+  if (!keys.length) return intercept;
+  let visible = new Set<string>();
+  if (accountId) {
+    try {
+      visible = await deps.jira.browsableIssueKeys(accountId, keys);
+    } catch {
+      visible = new Set();
+    }
+  }
+  return { ...intercept, proposal: { ...intercept.proposal, evidence: intercept.proposal.evidence.filter((e) => visible.has(e.issueKey)) } };
+}
+
+export async function getPanelState(issueKey: string, deps: PanelDeps, accountId?: string): Promise<PanelState> {
   const [hops, intercept] = await Promise.all([deps.store.getHops(issueKey), deps.store.getIntercept(issueKey)]);
-  return { hops, intercept: intercept ?? null, teams: TEAMS };
+  return { hops, intercept: intercept ? await forViewer(intercept, deps, accountId) : null, teams: TEAMS };
 }
 
 export const PERMISSION_REFUSAL = "You need Edit and Comment permission on this project.";
@@ -46,7 +64,7 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps, 
   if (action.kind === "dismiss") {
     const saved: Intercept = { ...current, state: "dismissed", decidedAt };
     await store.saveIntercept(saved);
-    return saved;
+    return forViewer(saved, deps, accountId);
   }
 
   const { proposal } = current;
@@ -75,7 +93,7 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps, 
     decidedAt,
   };
   await store.saveIntercept(saved);
-  return saved;
+  return forViewer(saved, deps, accountId);
 }
 
 // Resolver wiring: Forge packages are imported lazily so Node tests never load them.
@@ -89,7 +107,7 @@ export const panelHandler = async (req: any, ctx: any) => {
   const deps: PanelDeps = { store: createStore(kvsAdapter()), jira, chat, now: () => new Date() };
   const resolver = new Resolver();
   const keyOf = (r: any): string => r.context.extension.issue.key;
-  resolver.define("getState", ({ context }: any) => getPanelState(keyOf({ context }), deps));
+  resolver.define("getState", ({ context }: any) => getPanelState(keyOf({ context }), deps, context.accountId));
   resolver.define("decide", ({ payload, context }: any) => decide(keyOf({ context }), payload.action, deps, context.accountId));
   return resolver.getDefinitions()(req, ctx);
 };
