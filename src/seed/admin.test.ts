@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasProjectAdmin, hasProjectPermissions } from "./admin";
+import { grantedIssueIds, hasProjectAdmin, hasProjectPermissions } from "./admin";
 
 const resp = (permission: string, projects: number[]) => ({ projectPermissions: [{ permission, projects }] });
 
@@ -37,5 +37,28 @@ test("hasProjectPermissions: every required permission must be granted", () => {
 test("hasProjectPermissions: malformed fails closed", () => {
   for (const bad of [null, undefined, "x", {}, { projectPermissions: [null, { permission: "EDIT_ISSUES" }] }]) {
     assert.equal(hasProjectPermissions(bad, 5, ["EDIT_ISSUES"]), false);
+  }
+});
+
+const issueResp = (grants: Record<string, number[]>) => ({
+  projectPermissions: Object.entries(grants).map(([permission, issues]) => ({ permission, projects: [], issues })),
+});
+
+test("grantedIssueIds: only issues granted every required permission", () => {
+  const need = ["EDIT_ISSUES", "ADD_COMMENTS"];
+  assert.deepEqual([...grantedIssueIds(issueResp({ EDIT_ISSUES: [1, 2], ADD_COMMENTS: [2, 3] }), need)], [2]);
+  assert.deepEqual([...grantedIssueIds(issueResp({ EDIT_ISSUES: [1] }), need)], []);
+  assert.deepEqual([...grantedIssueIds(issueResp({ BROWSE_PROJECTS: [4, 5] }), ["BROWSE_PROJECTS"])], [4, 5]);
+  assert.equal(grantedIssueIds(issueResp({ EDIT_ISSUES: [1] }), []).size, 0);
+});
+
+test("grantedIssueIds: a project grant alone does not grant the issue", () => {
+  const r = { projectPermissions: [{ permission: "BROWSE_PROJECTS", projects: [10], issues: [] }] };
+  assert.equal(grantedIssueIds(r, ["BROWSE_PROJECTS"]).size, 0);
+});
+
+test("grantedIssueIds: malformed fails closed", () => {
+  for (const bad of [null, undefined, "x", {}, { projectPermissions: {} }, { projectPermissions: [null, { permission: "BROWSE_PROJECTS" }, { permission: "BROWSE_PROJECTS", issues: ["1", null] }] }]) {
+    assert.equal(grantedIssueIds(bad, ["BROWSE_PROJECTS"]).size, 0);
   }
 });
