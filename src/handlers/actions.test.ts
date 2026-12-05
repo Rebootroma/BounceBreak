@@ -47,7 +47,7 @@ test("listBounces bad days falls back to default", async () => {
 test("teamPairStats renders keys; empty says No data", async () => {
   assert.match(await teamPairStats({}, deps().d, "u1"), /^No data/);
   const out = await teamPairStats({}, deps(data, hops).d, "u1");
-  assert.match(out, /Worst team pair: Desktop ↔ Network: 2 hops \(HD-1\)/);
+  assert.match(out, /Most frequent handoff pair: Desktop ↔ Network: 2 hops \(HD-1\)/);
 });
 
 test("getIntercept validates key, handles missing, renders", async () => {
@@ -157,7 +157,7 @@ test("listBounces and teamPairStats exclude issues the caller cannot browse", as
   assert.doesNotMatch(out, /HD-2/);
   const stats = await teamPairStats({}, d, "u1");
   assert.doesNotMatch(stats, /HD-2|Access/);
-  assert.match(stats, /Worst team pair: Desktop ↔ Network: 2 hops \(HD-1\)/);
+  assert.match(stats, /Most frequent handoff pair: Desktop ↔ Network: 2 hops \(HD-1\)/);
 });
 
 test("read actions: issue lookup error fails closed", async () => {

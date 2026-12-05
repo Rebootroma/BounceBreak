@@ -78,7 +78,7 @@ export async function teamPairStats(input: { days?: unknown }, deps: ActionDeps,
   const days = cleanDays(input?.days, 30);
   const { intercepts, stats } = await load(days, deps, accountId);
   if (!intercepts.length && !stats.worstPair) return `No data: no bounces or handoffs in the last ${days} days.`;
-  return [...summaryLines(stats, intercepts), `Worst team pair: ${worstPairLine(stats)}`].join("\n");
+  return [...summaryLines(stats, intercepts), `Most frequent handoff pair: ${worstPairLine(stats)}`].join("\n");
 }
 
 export async function getIntercept(input: { issueKey?: unknown }, deps: ActionDeps, accountId?: string): Promise<string> {

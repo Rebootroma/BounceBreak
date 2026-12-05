@@ -2,7 +2,7 @@ export type Team = string;
 export type Hop = { id: string; issueKey: string; from: Team; to: Team; actorAccountId: string | null; at: string };
 export type InterceptState = "open" | "prevented" | "prevented-manual" | "dismissed";
 export type Evidence = { issueKey: string; team: Team; resolvedAt: string };
-export type Proposal = { team: Team | null; keep: boolean; why: string; evidence: Evidence[] };
+export type Proposal = { team: Team | null; keep: boolean; why: string; evidence: Evidence[]; evidenceTotal?: number };
 export type Intercept = {
   issueKey: string; state: InterceptState; proposal: Proposal; createdAt: string;
   decidedAt?: string; routedTo?: Team; briefKind?: "ai" | "verbatim"; rebounces: number;
