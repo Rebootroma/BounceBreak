@@ -23,7 +23,7 @@ There is no consent popup. The app acts as itself. The seed writes customer text
 1. Open your service project. In the sidebar, go to Apps, then BounceBreak. Click **Seed demo**. It takes about 20 seconds.
 2. Seed does this:
    - Adds the Owning team field (Network, Desktop, Identity, Access) to the project's screens.
-   - Creates 12 resolved past tickets and 3 open tickets, all labelled `bouncebreak-seed`. Tickets are raised on your behalf, so you are the reporter.
+   - Creates 12 resolved past tickets and 3 open tickets, all labelled `bouncebreak-seed`. Seed raises tickets on your behalf, so you show as the reporter. If Jira does not allow that, the app is the reporter.
    - Reuses your existing request types, because apps cannot create them. It only uses types whose required fields are summary and description.
    - Re-running it reuses existing tickets.
 3. Open the ticket "[Demo] Can't connect to VPN from home". It starts with Owning team **Network**. Seed sets the starting team only while the field is empty, so re-running it never overwrites your edits. A hop is a change between two non-empty teams.
@@ -34,9 +34,8 @@ There is no consent popup. The app acts as itself. The seed writes customer text
    - A proposed owner, for example `Proposed owner: Identity — Identity resolved 4 of last 5 "VPN access"`. The counts cover every past ticket the pick was scored on. If the best team is one the ticket already left, the line ends with `(Network skipped: the ticket already left it)`.
    - An Evidence list of issue keys.
    - Three buttons: Accept & route, Pick another, Dismiss.
-7. The lozenge changes to "Routed" after you accept and "Dismissed" after you dismiss.
-8. Click **Accept & route**. BounceBreak sets the Owning team. It posts an internal comment, "BounceBreak handoff brief". The comment has the hop chain and "Customer already answered (don't re-ask)". Forge LLM extracts those facts from the ticket, with a verbatim fallback. Accept also counts a prevented bounce.
-9. Go back to Apps, then BounceBreak. The manager page shows these tiles, each with issue-key links: Caught, Prevented, Dismissed, Re-bounced. It also shows the worst team pair and the open intercepts.
+7. Click **Accept & route**. BounceBreak sets the Owning team. It posts an internal comment, "BounceBreak handoff brief". The comment has the hop chain and "Customer already answered (don't re-ask)". Forge LLM extracts those facts from the ticket, with a verbatim fallback. Accept also counts a prevented bounce. The lozenge changes to "Routed" (or "Dismissed" if you click Dismiss).
+8. Go back to Apps, then BounceBreak. The manager page shows these tiles, each with issue-key links: Caught, Prevented, Dismissed, Re-bounced. It also shows the worst team pair and the open intercepts.
 
 ## Bounce Desk
 
