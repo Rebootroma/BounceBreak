@@ -1,6 +1,6 @@
 import api, { route } from "@forge/api";
 import { jsonOrThrow } from "./rest";
-import { hasProjectAdmin, hasProjectPermissions } from "../seed/admin";
+import { grantedIssueIds, hasProjectAdmin, hasProjectPermissions } from "../seed/admin";
 import { pickProgressTransition, pickResolveTransition, seedableRequestType, type RawTransition } from "../seed/run";
 import { jqlField, mapHistoryIssues, requestTypeName, teamOf, type RawIssue } from "./history";
 import { createStore, kvsAdapter, type Config } from "../store/records";
@@ -200,21 +200,26 @@ export async function isProjectAdmin(projectKey: string, accountId: string): Pro
 }
 
 /**
- * Checks (asApp) whether accountId holds every permission on the project of issueKey.
- * Fails closed: empty accountId or any API error returns false.
+ * Checks (asApp) whether accountId holds every permission on the issue itself, so issue security levels count.
+ * Fails closed: empty accountId, an empty permission list, a missing issue ID or any API error returns false.
  */
-export async function hasIssuePermissions(issueKey: string, accountId: string, permissions: readonly string[]): Promise<boolean> {
-  if (!accountId) return false;
+export async function hasIssuePermissions(
+  issueKey: string,
+  accountId: string,
+  permissions: readonly string[],
+  call: JiraCall = appCall,
+): Promise<boolean> {
+  if (!accountId || !permissions.length) return false;
   try {
-    const iRes = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}?fields=project`);
-    const projectId = Number(((await jsonOrThrow(iRes, "get issue project")) as { fields?: { project?: { id?: string } } }).fields?.project?.id);
-    if (!Number.isFinite(projectId)) return false;
-    const res = await asApp().requestJira(route`/rest/api/3/permissions/check`, {
+    const iRes = await call(route`/rest/api/3/issue/${issueKey}?fields=project`);
+    const issueId = Number(((await jsonOrThrow(iRes, "get issue id")) as { id?: string } | null)?.id);
+    if (!Number.isFinite(issueId) || issueId <= 0) return false;
+    const res = await call(route`/rest/api/3/permissions/check`, {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ accountId, projectPermissions: [{ permissions: [...permissions], projects: [projectId] }] }),
+      body: JSON.stringify({ accountId, projectPermissions: [{ permissions: [...permissions], issues: [issueId] }] }),
     });
-    return hasProjectPermissions(await jsonOrThrow(res, "check permissions"), projectId, permissions);
+    return grantedIssueIds(await jsonOrThrow(res, "check permissions"), permissions).has(issueId);
   } catch {
     return false;
   }
