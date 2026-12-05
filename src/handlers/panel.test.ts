@@ -27,6 +27,10 @@ type SetupOpts = {
   resolved?: boolean;
   /** How many of the first calls to each Jira operation throw. */
   failContext?: number; failSet?: number; failPosts?: number;
+  /** How many of the first posts land in Jira but still throw (reply lost). */
+  lostReplies?: number;
+  /** A handoff brief is already on the ticket. */
+  existingBrief?: boolean;
 };
 
 async function setup(opts: SetupOpts = {}) {
@@ -40,7 +44,7 @@ async function setup(opts: SetupOpts = {}) {
     proposal: { team: "Access", keep: opts.keep ?? false, why: "Access resolved 3 similar", evidence: [] },
   };
   await store.saveIntercept(intercept);
-  const calls = { set: [] as unknown[][], posted: [] as unknown[], perm: [] as unknown[][], context: 0, setAttempts: 0, postAttempts: 0 };
+  const calls = { comments: (opts.existingBrief ? [{ id: "9", created: "2026-11-30T00:00:00Z", public: false, authorAccountId: "app", text: "BounceBreak handoff brief\nNetwork → Desktop" }] : []) as Array<{ id: string; created: string; public: boolean; authorAccountId: string; text: string }>, set: [] as unknown[][], posted: [] as unknown[], perm: [] as unknown[][], context: 0, setAttempts: 0, postAttempts: 0 };
   const jira = {
     async hasIssuePermissions(...a: unknown[]) { calls.perm.push(a); return opts.allowed ?? true; },
     async findOwningTeamFieldId() { return "customfield_10100"; },
@@ -51,7 +55,7 @@ async function setup(opts: SetupOpts = {}) {
         currentTeam: opts.currentTeam ?? null, description: "VPN fails with error 809", created: "2026-11-01T00:00:00Z",
       };
     },
-    async getComments() { return []; },
+    async getComments() { return [...calls.comments]; },
     async setOwningTeam(...a: unknown[]) {
       if (++calls.setAttempts <= (opts.failSet ?? 0)) throw new Error("set owning team failed (500)");
       calls.set.push(a);
@@ -59,6 +63,8 @@ async function setup(opts: SetupOpts = {}) {
     async postInternalComment(...a: unknown[]) {
       if (++calls.postAttempts <= (opts.failPosts ?? 0)) throw new Error("post internal comment failed (500)");
       calls.posted.push(a);
+      calls.comments.push({ id: `c${calls.postAttempts}`, created: "2026-12-01T00:00:00Z", public: false, authorAccountId: "app", text: "BounceBreak handoff brief" });
+      if (calls.postAttempts <= (opts.lostReplies ?? 0)) throw new Error("socket hang up");
     },
     async browsableIssueKeys(_a: string, keys: string[]) { return opts.visible ? opts.visible(keys) : new Set(keys); },
   };
@@ -348,4 +354,43 @@ test("a held claim blocks a decide even while the record still says open", async
   assert.equal(calls.set.length + calls.posted.length, 0);
   await store.releaseDecision(KEY);
   assert.equal((await decide(KEY, { kind: "accept" }, deps, ACCT)).state, "prevented");
+});
+
+// ---- Recovery: stale claim and lost replies ----
+
+test("lost reply: the comment landed, so it is not posted again", async () => {
+  const { deps, calls } = await setup({ lostReplies: 1 });
+  const r = await decide(KEY, { kind: "accept" }, deps, ACCT);
+  assert.equal(calls.postAttempts, 1);
+  assert.equal(calls.posted.length, 1);
+  assert.equal(r.briefPosted, true);
+});
+
+test("a stale claim on a still-open card is taken over and the decision finishes once", async () => {
+  const { deps, calls, store } = await setup({ existingBrief: true, currentTeam: "Access" });
+  // An earlier attempt claimed 10 minutes ago, wrote the field and the brief, then failed to save.
+  assert.equal(await store.claimDecision(KEY, { accountId: "other", at: "2026-11-30T23:50:00.000Z" }), true);
+  const r = await decide(KEY, { kind: "accept" }, deps, ACCT);
+  assert.equal(r.state, "prevented");
+  assert.equal(r.briefPosted, true);
+  assert.equal(calls.set.length, 0);
+  assert.equal(calls.posted.length, 0);
+  assert.equal((await store.getDecisionClaim(KEY))?.accountId, ACCT);
+});
+
+test("a fresh claim on a still-open card is not taken over", async () => {
+  const { deps, calls, store } = await setup();
+  assert.equal(await store.claimDecision(KEY, { accountId: "other", at: "2026-11-30T23:59:30.000Z" }), true);
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps, ACCT), /Already decided/);
+  assert.equal(calls.set.length + calls.posted.length, 0);
+  assert.equal((await store.getDecisionClaim(KEY))?.accountId, "other");
+});
+
+test("a stale claim with no brief yet: takeover writes the field and posts the brief once", async () => {
+  const { deps, calls, store } = await setup();
+  assert.equal(await store.claimDecision(KEY, { accountId: "other", at: "2026-11-30T23:00:00.000Z" }), true);
+  const r = await decide(KEY, { kind: "accept" }, deps, ACCT);
+  assert.equal(r.state, "prevented");
+  assert.equal(calls.set.length, 1);
+  assert.equal(calls.posted.length, 1);
 });

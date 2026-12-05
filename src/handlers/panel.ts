@@ -1,4 +1,4 @@
-import { briefAdf, customerInput, needsFieldWrite, routingLine } from "../bounce/brief";
+import { BRIEF_HEADER, briefAdf, customerInput, needsFieldWrite, routingLine } from "../bounce/brief";
 import { extractFacts, type LlmDeps } from "../bounce/llm";
 import { TEAMS, type Hop, type Intercept, type Team } from "../types";
 import type { createStore } from "../store/records";
@@ -51,6 +51,13 @@ export async function getPanelState(issueKey: string, deps: PanelDeps, accountId
 export const PERMISSION_REFUSAL = "You need Edit and Comment permission on this project.";
 export const ALREADY_DECIDED = "Already decided";
 export const ALREADY_RESOLVED = "Ticket is already resolved";
+/** A claim this old on a card that is still open belongs to an attempt that died after writing to Jira. */
+export const STALE_CLAIM_MS = 2 * 60 * 1000;
+
+/** True when a handoff brief is already on the ticket. One decision per ticket, so any brief is this decision's. */
+export function hasHandoffBrief(comments: ReadonlyArray<{ text: string }>): boolean {
+  return comments.some((c) => c.text.trimStart().startsWith(BRIEF_HEADER));
+}
 
 export async function decide(issueKey: string, action: Action, deps: PanelDeps, accountId?: string): Promise<Intercept> {
   const { store, jira, chat, now } = deps;
@@ -65,7 +72,19 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps, 
   if (action.kind === "accept" && !current.proposal.team) throw new Error("No team to route to");
 
   // Only one decision per issue: two users can both pass the open check above, but only one gets the claim.
-  if (!(await store.claimDecision(issueKey, { accountId, at: now().toISOString() }))) throw new Error(ALREADY_DECIDED);
+  const claim = { accountId, at: now().toISOString() };
+  if (!(await store.claimDecision(issueKey, claim))) {
+    // The card is still open but the claim is held. A fresh claim is a decision in flight. A stale one means an
+    // earlier attempt wrote to Jira and then failed to save: take it over. The field write and the brief are both
+    // idempotent (current team and existing brief are checked below), so finishing the decision is safe.
+    const held = await store.getDecisionClaim(issueKey);
+    const age = held ? now().getTime() - Date.parse(held.at) : Infinity;
+    if (!(age > STALE_CLAIM_MS)) throw new Error(ALREADY_DECIDED);
+    const again = await store.getDecisionClaim(issueKey);
+    if (held && again?.at !== held.at) throw new Error(ALREADY_DECIDED);
+    await store.releaseDecision(issueKey);
+    if (!(await store.claimDecision(issueKey, claim))) throw new Error(ALREADY_DECIDED);
+  }
 
   // Until something is written to Jira, any failure gives the claim back so the user can retry.
   // Once the field or the comment is written, the claim is kept so a retry cannot write twice.
@@ -101,7 +120,9 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps, 
     }
 
     const adf = briefAdf({ hops, routedTo, facts, kind, routing: routingLine({ routedTo, how: action.kind, currentTeam: ctx.currentTeam, proposal }) });
-    let briefPosted = false;
+    // A brief already on the ticket (from an attempt that died before saving) is not posted twice.
+    let briefPosted = hasHandoffBrief(comments);
+    if (briefPosted) committed = true;
     let postError: unknown;
     for (let attempt = 0; attempt < 2 && !briefPosted; attempt++) {
       try {
@@ -110,6 +131,11 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps, 
         committed = true;
       } catch (e) {
         postError = e;
+        // Jira may have saved the comment even though the reply was lost: look before posting again.
+        if (await jira.getComments(issueKey).then(hasHandoffBrief, () => false)) {
+          briefPosted = true;
+          committed = true;
+        }
       }
     }
     // Nothing written yet (the team was already right): fail so the user can retry the whole decision.

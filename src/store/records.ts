@@ -85,6 +85,9 @@ export function createStore(kv: Kv) {
     claimDecision(issueKey: string, claim: DecisionClaim): Promise<boolean> {
       return kv.setIfAbsent(decKey(issueKey), claim);
     },
+    getDecisionClaim(issueKey: string): Promise<DecisionClaim | undefined> {
+      return kv.get<DecisionClaim>(decKey(issueKey));
+    },
     /** Gives the claim back so the decision can be retried. Only for failures before any Jira write. */
     releaseDecision(issueKey: string): Promise<void> {
       return kv.delete(decKey(issueKey));
