@@ -11,11 +11,12 @@ const hop = (id: string, issueKey: string, from: string, to: string, at: string)
 function deps(ints: Intercept[] = [], hops: Hop[] = [], over: Partial<ActionDeps["jira"]> = {}) {
   const calls: string[] = [];
   const d: ActionDeps = {
-    store: { listIntercepts: async () => ints, listAllHops: async () => hops, getIntercept: async (k) => ints.find((i) => i.issueKey === k) },
+    store: { listIntercepts: async (p) => (p ? ints.filter((i) => i.issueKey.startsWith(`${p}-`)) : ints), listAllHops: async (p) => (p ? hops.filter((h) => h.issueKey.startsWith(`${p}-`)) : hops), getIntercept: async (k) => ints.find((i) => i.issueKey === k) },
     now: () => NOW,
     jira: {
       postInternalComment: async (k) => { calls.push(`comment:${k}`); },
       hasIssuePermissions: async (k, a, p) => { calls.push(`perm:${k}:${a}:${p.join("+")}`); return true; },
+      browsableProjectKeys: async (_a, keys) => new Set(keys),
       ...over,
     },
   };
@@ -32,26 +33,26 @@ const hops = [
 ];
 
 test("listBounces empty and in-range only", async () => {
-  assert.equal(await listBounces({}, deps().d), "No bounces in the last 7 days.");
-  assert.equal(await listBounces({}, deps(data, hops).d), "HD-1: Network → Desktop → Network — prevented");
+  assert.equal(await listBounces({}, deps().d, "u1"), "No bounces in the last 7 days.");
+  assert.equal(await listBounces({}, deps(data, hops).d, "u1"), "HD-1: Network → Desktop → Network — prevented");
 });
 
 test("listBounces bad days falls back to default", async () => {
-  assert.equal(await listBounces({ days: -3 }, deps().d), "No bounces in the last 7 days.");
-  assert.equal(await listBounces({ days: 1000 }, deps().d), "No bounces in the last 7 days.");
-  assert.equal(await listBounces({ days: 14 }, deps().d), "No bounces in the last 14 days.");
+  assert.equal(await listBounces({ days: -3 }, deps().d, "u1"), "No bounces in the last 7 days.");
+  assert.equal(await listBounces({ days: 1000 }, deps().d, "u1"), "No bounces in the last 7 days.");
+  assert.equal(await listBounces({ days: 14 }, deps().d, "u1"), "No bounces in the last 14 days.");
 });
 
 test("teamPairStats renders keys; empty says No data", async () => {
-  assert.match(await teamPairStats({}, deps().d), /^No data/);
-  const out = await teamPairStats({}, deps(data, hops).d);
+  assert.match(await teamPairStats({}, deps().d, "u1"), /^No data/);
+  const out = await teamPairStats({}, deps(data, hops).d, "u1");
   assert.match(out, /Worst team pair: Desktop ↔ Network: 2 hops \(HD-1\)/);
 });
 
 test("getIntercept validates key, handles missing, renders", async () => {
-  assert.equal(await getIntercept({ issueKey: "nope" }, deps().d), "Invalid issue key.");
-  assert.match(await getIntercept({ issueKey: "HD-5" }, deps().d), /^No data/);
-  const out = await getIntercept({ issueKey: "HD-1" }, deps(data, hops).d);
+  assert.equal(await getIntercept({ issueKey: "nope" }, deps().d, "u1"), "Invalid issue key.");
+  assert.match(await getIntercept({ issueKey: "HD-5" }, deps().d, "u1"), /^No data/);
+  const out = await getIntercept({ issueKey: "HD-1" }, deps(data, hops).d, "u1");
   assert.match(out, /Network → Desktop → Network/);
   assert.match(out, /route to Identity — Past tickets went to Identity/);
   assert.match(out, /Evidence: HD-9 \(Identity\)/);
@@ -78,7 +79,7 @@ test("listBounces uses full chain when first hop is outside the window", async (
     hop("1", "HD-3", "Network", "Desktop", "2026-11-01T00:00:00Z"),
     hop("2", "HD-3", "Desktop", "Network", "2026-12-02T00:00:00Z"),
   ];
-  assert.equal(await listBounces({}, deps(ints, hs).d), "HD-3: Network → Desktop → Network — open");
+  assert.equal(await listBounces({}, deps(ints, hs).d, "u1"), "HD-3: Network → Desktop → Network — open");
 });
 
 test("createExceptionBrief: refuses without accountId or permission, posts nothing", async () => {
@@ -106,4 +107,48 @@ test("createExceptionBrief: posted brief carries its date window", async () => {
   const { d } = deps(data, hops, { postInternalComment: async (_k, adf) => { body = JSON.stringify(adf); } });
   await createExceptionBrief({ issueKey: "HD-1", days: 30 }, d, "u1");
   assert.match(body, /Window: 2026-11-04 to 2026-12-04 UTC \(last 30 days\)/);
+});
+
+const ROUTE_HOPS = [...hops, hop("9", "SEC-1", "Network", "Desktop", "2026-12-02T00:00:00Z"), hop("10", "SEC-1", "Desktop", "Network", "2026-12-02T02:00:00Z")];
+const MIXED = [...data, mk("SEC-1", "2026-12-02T00:00:00Z")];
+const onlyHd = { browsableProjectKeys: async (_a: string, keys: string[]) => new Set(keys.filter((k) => k === "HD")) };
+
+test("read actions: no accountId means no data", async () => {
+  const { d } = deps(data, hops);
+  assert.equal(await listBounces({}, d), "No bounces in the last 7 days.");
+  assert.match(await teamPairStats({}, d), /^No data/);
+  assert.match(await getIntercept({ issueKey: "HD-1" }, d), /^No data/);
+});
+
+test("read actions: lookup error fails closed", async () => {
+  const { d } = deps(data, hops, { browsableProjectKeys: async () => { throw new Error("boom"); } });
+  assert.equal(await listBounces({}, d, "u1"), "No bounces in the last 7 days.");
+});
+
+test("listBounces and teamPairStats exclude non-browsable projects", async () => {
+  const { d } = deps(MIXED, ROUTE_HOPS, onlyHd);
+  const out = await listBounces({}, d, "u1");
+  assert.match(out, /HD-1/);
+  assert.doesNotMatch(out, /SEC-1/);
+  const stats = await teamPairStats({}, d, "u1");
+  assert.match(stats, /\(HD-1\)/);
+  assert.doesNotMatch(stats, /SEC-1/);
+  const none = deps(MIXED, ROUTE_HOPS, { browsableProjectKeys: async () => new Set() });
+  assert.equal(await listBounces({}, none.d, "u1"), "No bounces in the last 7 days.");
+  assert.match(await teamPairStats({}, none.d, "u1"), /^No data/);
+});
+
+test("getIntercept on a non-browsable project answers like not found", async () => {
+  const { d } = deps(MIXED, ROUTE_HOPS, onlyHd);
+  const missing = await getIntercept({ issueKey: "HD-77" }, d, "u1");
+  assert.equal(await getIntercept({ issueKey: "SEC-1" }, d, "u1"), missing.replace("HD-77", "SEC-1"));
+  assert.match(await getIntercept({ issueKey: "SEC-1" }, d, "u1"), /^No data: no intercept recorded for SEC-1\.$/);
+});
+
+test("createExceptionBrief content excludes non-browsable projects", async () => {
+  let body = "";
+  const { d } = deps(MIXED, ROUTE_HOPS, { ...onlyHd, postInternalComment: async (_k, adf) => { body = JSON.stringify(adf); } });
+  await createExceptionBrief({ issueKey: "HD-1" }, d, "u1");
+  assert.match(body, /HD-1/);
+  assert.doesNotMatch(body, /SEC-1/);
 });

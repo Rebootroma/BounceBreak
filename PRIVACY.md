@@ -30,7 +30,7 @@ To list the facts a customer has already given, BounceBreak sends the ticket's d
 
 ## Who can see the data
 
-People with access to the Jira project can see the app's panel, page, and comments. Anyone who can use the Bounce Desk agent in Rovo can see the bounce records the app holds for the site.
+People with access to the Jira project can see the app's panel, page, and comments. The manager page shows only the current project. Bounce Desk and the MCP tools show only bounce records from projects the asking user can browse in Jira.
 
 ## Retention and deletion
 

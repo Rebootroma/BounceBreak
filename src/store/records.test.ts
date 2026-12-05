@@ -8,6 +8,7 @@ function fakeKv(): Kv {
   return {
     async get<T>(k: string) { return m.get(k) as T | undefined; },
     async set(k: string, v: unknown) { m.set(k, v); },
+    async setIfAbsent(k: string, v: unknown) { if (m.has(k)) return false; m.set(k, v); return true; },
     async listByPrefix<T>(p: string) {
       return [...m.entries()].filter(([k]) => k.startsWith(p)).map(([key, value]) => ({ key, value: value as T }));
     },
@@ -58,4 +59,23 @@ test("config defaults to {} and setConfig merges", async () => {
   await s.setConfig({ fieldId: "customfield_1" });
   await s.setConfig({ projectKey: "JSM" });
   assert.deepEqual(await s.getConfig(), { fieldId: "customfield_1", projectKey: "JSM" });
+});
+
+test("scoped reads use the project prefix with a trailing dash", async () => {
+  const s = createStore(fakeKv());
+  await s.saveIntercept(intercept("IT-1"));
+  await s.saveIntercept(intercept("ITS-1"));
+  await s.appendHop(hop("a", "2026-01-01T00:00:00Z", "IT-1"));
+  await s.appendHop(hop("b", "2026-01-01T00:00:00Z", "ITS-1"));
+  assert.deepEqual((await s.listIntercepts("IT")).map((i) => i.issueKey), ["IT-1"]);
+  assert.deepEqual((await s.listAllHops("IT")).map((h) => h.issueKey), ["IT-1"]);
+  assert.equal((await s.listIntercepts()).length, 2);
+  assert.equal((await s.listAllHops()).length, 2);
+});
+
+test("setIfAbsent returns false on an existing key and keeps the old value", async () => {
+  const kv = fakeKv();
+  assert.equal(await kv.setIfAbsent("k", 1), true);
+  assert.equal(await kv.setIfAbsent("k", 2), false);
+  assert.equal(await kv.get("k"), 1);
 });

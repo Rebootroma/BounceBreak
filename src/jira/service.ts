@@ -423,3 +423,35 @@ export async function getSeedIssueState(
 export async function listSeedCommentBodies(issueKey: string): Promise<string[]> {
   return (await getComments(issueKey)).map((c) => c.text);
 }
+
+/**
+ * Returns the subset of projectKeys whose project the user can browse (BROWSE_PROJECTS), checked asApp.
+ * Fails closed: empty accountId gives an empty set, and a key that does not resolve is left out.
+ * API errors propagate so the caller can decide (the actions treat them as nothing browsable).
+ */
+export async function browsableProjectKeys(accountId: string, projectKeys: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!accountId || !projectKeys.length) return out;
+  const resolved = (
+    await Promise.all(
+      projectKeys.map(async (key) => {
+        const res = await asApp().requestJira(route`/rest/api/3/project/${key}`);
+        if (res.status === 404 || res.status === 403 || res.status === 401) return null;
+        const id = Number(((await jsonOrThrow(res, "get project")) as { id?: string }).id);
+        return Number.isFinite(id) ? { key, id } : null;
+      }),
+    )
+  ).filter((p): p is { key: string; id: number } => p !== null);
+  if (!resolved.length) return out;
+  const res = await asApp().requestJira(route`/rest/api/3/permissions/check`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      accountId,
+      projectPermissions: [{ permissions: ["BROWSE_PROJECTS"], projects: resolved.map((p) => p.id) }],
+    }),
+  });
+  const body = await jsonOrThrow(res, "check permissions");
+  for (const p of resolved) if (hasProjectPermissions(body, p.id, ["BROWSE_PROJECTS"])) out.add(p.key);
+  return out;
+}

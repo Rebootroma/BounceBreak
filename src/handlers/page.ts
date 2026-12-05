@@ -3,7 +3,7 @@ import type { Intercept, Hop } from "../types";
 import type { SeedResult } from "../seed/run";
 
 export type PageDeps = {
-  store: { listIntercepts(): Promise<Intercept[]>; listAllHops(): Promise<Hop[]> };
+  store: { listIntercepts(projectKey?: string): Promise<Intercept[]>; listAllHops(projectKey?: string): Promise<Hop[]> };
   seed: (projectKey: string, accountId: string) => Promise<SeedResult>;
   now: () => Date;
 };
@@ -11,8 +11,8 @@ export type Dashboard = Stats & { llmOk: boolean };
 
 const DAY = 24 * 60 * 60 * 1000;
 
-export async function getDashboard(deps: PageDeps): Promise<Dashboard> {
-  const [intercepts, hops] = await Promise.all([deps.store.listIntercepts(), deps.store.listAllHops()]);
+export async function getDashboard(deps: PageDeps, projectKey: string): Promise<Dashboard> {
+  const [intercepts, hops] = await Promise.all([deps.store.listIntercepts(projectKey), deps.store.listAllHops(projectKey)]);
   const to = deps.now();
   const stats = computeStats(intercepts, hops, { from: new Date(to.getTime() - 30 * DAY), to });
   const decided = intercepts
@@ -38,7 +38,7 @@ export const pageHandler = async (req: any, ctx: any) => {
     now: () => new Date(),
   };
   const resolver = new Resolver();
-  resolver.define("getDashboard", () => getDashboard(deps));
+  resolver.define("getDashboard", ({ context }: any) => getDashboard(deps, context.extension.project.key));
   resolver.define("runSeed", ({ context }: any) => seedProject(context.extension.project.key, context.accountId, deps));
   return resolver.getDefinitions()(req, ctx);
 };
