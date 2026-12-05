@@ -240,6 +240,8 @@ test("contextStatus maps intercept state and hop count to a lozenge", async () =
   assert.deepEqual(contextStatus(h(2), ic("dismissed")), lz("Dismissed", "default"));
   assert.deepEqual(contextStatus(h(1), null), lz("1 hop", "inprogress"));
   assert.deepEqual(contextStatus([], null), {});
+  assert.deepEqual(contextStatus(h(3), null), lz("3 hops", "inprogress"));
+  assert.deepEqual(contextStatus([], ic("open")), lz("Bounced", "removed"));
 });
 
 // ---- Decision claim: race, retry and partial success ----
