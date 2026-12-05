@@ -192,3 +192,28 @@ test("createExceptionBrief content excludes non-browsable projects", async () =>
   assert.match(body, /HD-1/);
   assert.doesNotMatch(body, /SEC-1/);
 });
+
+test("createExceptionBrief uses only the destination issue's project, even when others are browsable", async () => {
+  let body = "";
+  const projectsAsked: string[][] = [];
+  const { d } = deps(MIXED, ROUTE_HOPS, {
+    browsableProjectKeys: async (_a, keys) => { projectsAsked.push(keys); return new Set(keys); },
+    postInternalComment: async (_k, adf) => { body = JSON.stringify(adf); },
+  });
+  assert.equal(await createExceptionBrief({ issueKey: "SEC-1" }, d, "u1"), "Posted brief as internal comment on SEC-1.");
+  assert.match(body, /SEC-1/);
+  assert.doesNotMatch(body, /HD-1/);
+  assert.deepEqual(projectsAsked, [["SEC"]]);
+  // Same data set, brief on HD: no SEC data.
+  await createExceptionBrief({ issueKey: "HD-1" }, d, "u1");
+  assert.match(body, /HD-1/);
+  assert.doesNotMatch(body, /SEC-1/);
+});
+
+test("createExceptionBrief drops issues the caller cannot browse within the project", async () => {
+  let body = "";
+  const { d } = deps(HIDDEN, HIDDEN_HOPS, { ...hideHd2, postInternalComment: async (_k, adf) => { body = JSON.stringify(adf); } });
+  await createExceptionBrief({ issueKey: "HD-1" }, d, "u1");
+  assert.match(body, /HD-1/);
+  assert.doesNotMatch(body, /HD-2/);
+});

@@ -45,12 +45,13 @@ async function browsableIssues(deps: ActionDeps, accountId: string | undefined, 
 }
 
 // Reads only the projects the asking user can browse, then only the issues they can browse in them.
-// Candidate projects come from the intercept list.
-async function load(days: number, deps: ActionDeps, accountId: string | undefined) {
+// Candidate projects come from the intercept list, or only `onlyProject` when given.
+async function load(days: number, deps: ActionDeps, accountId: string | undefined, onlyProject?: string) {
   const to = deps.now();
   const from = new Date(to.getTime() - days * DAY);
-  const candidates = await deps.store.listIntercepts();
-  const ok = await browsable(deps, accountId, [...new Set(candidates.map((i) => projectOf(i.issueKey)))]);
+  const candidates = await deps.store.listIntercepts(onlyProject);
+  const projects = onlyProject ? [onlyProject] : [...new Set(candidates.map((i) => projectOf(i.issueKey)))];
+  const ok = await browsable(deps, accountId, projects);
   const inProjects = candidates.filter((i) => ok.has(projectOf(i.issueKey)));
   const projectHops = (await Promise.all([...ok].map((k) => deps.store.listAllHops(k)))).flat();
   const visible = await browsableIssues(deps, accountId, [...inProjects.map((i) => i.issueKey), ...projectHops.map((h) => h.issueKey)]);
@@ -124,7 +125,8 @@ export async function createExceptionBrief(input: { days?: unknown; issueKey?: u
   }
   if (!allowed) return refusal;
   const days = cleanDays(input?.days, 30);
-  const { intercepts, hops, stats, from, to } = await load(days, deps, accountId);
+  // The brief is posted on one issue, whose readers may not see other projects: use only that issue's project.
+  const { intercepts, hops, stats, from, to } = await load(days, deps, accountId, issueKey.slice(0, issueKey.lastIndexOf("-")));
   try {
     await deps.jira.postInternalComment(issueKey, markdownToAdf(exceptionBriefMarkdown(stats, intercepts, hops, { days, from, to })));
   } catch (e) {
