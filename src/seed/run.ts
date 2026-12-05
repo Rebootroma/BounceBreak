@@ -11,7 +11,7 @@ export type SeedJira = {
   ensureField(mode: "forge" | "select", options: readonly Team[]): Promise<string>;
   ensureFieldOnScreens(projectKey: string, fieldId: string): Promise<void>;
   getServiceDeskId(projectKey: string): Promise<string | null>;
-  listRequestTypes(serviceDeskId: string): Promise<Array<{ id: string; name: string }>>;
+  listRequestTypes(serviceDeskId: string): Promise<{ types: Array<{ id: string; name: string }>; lookupFailures: number }>;
   findSeedIssue(projectKey: string, summary: string): Promise<string | null>;
   createRequest(serviceDeskId: string, requestTypeId: string, summary: string, description: string): Promise<string>;
   getSeedIssueState(issueKey: string, fieldId: string): Promise<{ labels: string[]; team: Team | null; statusCategory: string | null }>;
@@ -64,9 +64,10 @@ const KEYWORDS: Record<string, RegExp> = {
   "Account unlock": /account|password|login/i,
 };
 
-/** A request type is seedable when every required field is one the seed fills (summary, description). */
-export function seedableRequestType(requiredFieldIds: string[]): boolean {
-  return requiredFieldIds.every((f) => f === "summary" || f === "description");
+/** Seedable only when the type has summary and description fields and nothing else is required. */
+export function seedableRequestType(fields: Array<{ fieldId: string; required: boolean }>): boolean {
+  const ids = new Set(fields.map((f) => f.fieldId));
+  return ids.has("summary") && ids.has("description") && fields.every((f) => !f.required || f.fieldId === "summary" || f.fieldId === "description");
 }
 
 /** Maps logical seed request types onto the desk's existing ones (apps cannot create request types). Each existing type is used once. */
@@ -130,7 +131,9 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
   await jira.saveConfig({ fieldId, fieldMode: mode, projectKey });
   await jira.ensureFieldOnScreens(projectKey, fieldId);
 
-  const rtMap = mapRequestTypes(plan.requestTypes, await jira.listRequestTypes(sd));
+  const { types: existingTypes, lookupFailures } = await jira.listRequestTypes(sd);
+  if (lookupFailures > 0) warnings.push(`Could not check ${lookupFailures} request type(s) (Jira busy). Click Seed demo again if tickets are missing.`);
+  const rtMap = mapRequestTypes(plan.requestTypes, existingTypes);
   const missingRt = new Set<string>();
 
   // Finds or creates the ticket; null when creation failed (warning already recorded).
@@ -192,12 +195,17 @@ export async function runSeed(projectKey: string, jira: SeedJira): Promise<SeedR
     if (!key) return;
     let labels: string[] | null = null;
     let bodies: string[] | null = null;
+    let team: Team | null = null;
     await step(key, "Read state", async () => {
-      labels = (await jira.getSeedIssueState(key, fieldId)).labels;
+      const st = await jira.getSeedIssueState(key, fieldId);
+      labels = st.labels;
+      team = st.team;
       bodies = (await jira.listCommentBodies(key)).map((b) => b.trim());
     });
     if (!labels || !bodies) return;
     if (!(labels as string[]).includes(SEED_LABEL)) await step(key, "Label", () => jira.addLabel(key));
+    // Only when empty, so re-running never overwrites a judge's edits.
+    if ((team as Team | null) === null) await step(key, "Set team", () => jira.setOwningTeam(key, fieldId, t.startTeam));
     for (const c of t.comments) {
       if ((bodies as string[]).includes(c.trim())) continue;
       await step(key, "Comment", () => jira.addPublicComment(key, c));
@@ -224,7 +232,7 @@ export async function realSeedJira(accountId: string): Promise<SeedJira> {
     getServiceDeskId: s.getServiceDeskId,
     listRequestTypes: s.listRequestTypes,
     findSeedIssue: s.findSeedIssue,
-    createRequest: s.createSeedRequest,
+    createRequest: (sd, rt, summary, description) => s.createSeedRequest(sd, rt, summary, description, accountId),
     getSeedIssueState: s.getSeedIssueState,
     listCommentBodies: s.listSeedCommentBodies,
     addLabel: s.addSeedLabel,

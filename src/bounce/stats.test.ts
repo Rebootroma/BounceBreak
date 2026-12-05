@@ -30,6 +30,32 @@ test("computeStats counts states, worst unordered pair, open list", () => {
   assert.equal(s.worstPair?.b, "Network");
   assert.equal(s.worstPair?.count, 3);
   assert.deepEqual([...(s.worstPair?.issueKeys ?? [])].sort(), ["H-1", "H-2"]);
+  assert.deepEqual(s.loopPair, { a: "Desktop", b: "Network", count: 1, issueKeys: ["H-1"] });
+});
+
+test("loopPair counts only A -> B -> A on one ticket, not one-off transfers", () => {
+  const hops = [
+    // Many one-off Identity -> Access transfers: frequent pair, but no loop.
+    hop("1", "H-1", "Identity", "Access", "2026-11-10T00:00:00Z"),
+    hop("2", "H-2", "Identity", "Access", "2026-11-10T00:00:00Z"),
+    hop("3", "H-3", "Identity", "Access", "2026-11-10T00:00:00Z"),
+    // Hops stored out of order still form Network -> Desktop -> Network -> Desktop (two loops).
+    hop("6", "H-4", "Network", "Desktop", "2026-11-12T02:00:00Z"),
+    hop("4", "H-4", "Network", "Desktop", "2026-11-12T00:00:00Z"),
+    hop("5", "H-4", "Desktop", "Network", "2026-11-12T01:00:00Z"),
+    // A -> B on one ticket and B -> A on another is not a loop.
+    hop("7", "H-5", "Desktop", "Identity", "2026-11-13T00:00:00Z"),
+    hop("8", "H-6", "Identity", "Desktop", "2026-11-13T01:00:00Z"),
+  ];
+  const s = computeStats([], hops, range);
+  assert.equal(s.worstPair?.a, "Access");
+  assert.equal(s.worstPair?.count, 3);
+  assert.deepEqual(s.loopPair, { a: "Desktop", b: "Network", count: 2, issueKeys: ["H-4"] });
+});
+
+test("loopPair is null without loops", () => {
+  const s = computeStats([], [hop("1", "H-1", "Network", "Desktop", "2026-11-10T00:00:00Z")], range);
+  assert.equal(s.loopPair, null);
 });
 
 test("prevented includes prevented-manual", () => {

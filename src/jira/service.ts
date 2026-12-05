@@ -1,6 +1,6 @@
 import api, { route } from "@forge/api";
 import { jsonOrThrow } from "./rest";
-import { hasProjectAdmin, hasProjectPermissions } from "../seed/admin";
+import { grantedIssueIds, hasProjectAdmin, hasProjectPermissions } from "../seed/admin";
 import { pickProgressTransition, pickResolveTransition, seedableRequestType, type RawTransition } from "../seed/run";
 import { jqlField, mapHistoryIssues, requestTypeName, teamOf, type RawIssue } from "./history";
 import { createStore, kvsAdapter, type Config } from "../store/records";
@@ -17,6 +17,14 @@ type IssueContext = {
 };
 
 const asApp = () => api.asApp();
+
+export type JiraCall = (r: ReturnType<typeof route>, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+  text: () => Promise<string>;
+}>;
+const appCall: JiraCall = (r, init) => asApp().requestJira(r, init);
 
 async function fieldInfo(): Promise<{ id: string; mode: "forge" | "select" } | null> {
   const store = createStore(kvsAdapter());
@@ -99,34 +107,39 @@ export async function findOwningTeamFieldId(mode: "forge" | "select" = "forge"):
   return match.id;
 }
 
-type Comment = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
+export type Comment = { id: string; created: string; public: boolean; authorAccountId: string; text: string };
+
+type PlatformComment = { id: string | number; created?: string; author?: { accountId?: string }; body?: unknown; jsdPublic?: boolean };
+type ServiceDeskComment = { id: string | number; created?: { iso8601?: string }; public?: boolean; author?: { accountId?: string }; body?: string };
+
+/** Maps a platform (/rest/api/3) comment. Public only when jsdPublic is exactly true: a missing flag counts as internal. */
+export const mapPlatformComment = (c: PlatformComment): Comment => ({
+  id: String(c.id),
+  created: c.created ?? "",
+  public: c.jsdPublic === true,
+  authorAccountId: c.author?.accountId ?? "",
+  text: typeof c.body === "string" ? c.body : adfText(c.body),
+});
+
+/** Maps a servicedesk API comment. Public only when public is exactly true. */
+export const mapServiceDeskComment = (c: ServiceDeskComment): Comment => ({
+  id: String(c.id),
+  created: c.created?.iso8601 ?? "",
+  public: c.public === true,
+  authorAccountId: c.author?.accountId ?? "",
+  text: c.body ?? "",
+});
 
 export async function getComments(issueKey: string): Promise<Comment[]> {
   const res = await asApp().requestJira(route`/rest/servicedeskapi/request/${issueKey}/comment?limit=100`);
   if (res.status === 404) {
     // No request type (e.g. seeded while request types were missing): the servicedesk endpoint 404s, the platform one works.
     const pr = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}/comment?maxResults=100`);
-    const pd = (await jsonOrThrow(pr, "get comments")) as {
-      comments?: Array<{ id: string; created?: string; author?: { accountId?: string }; body?: unknown; jsdPublic?: boolean }>;
-    };
-    return (pd.comments ?? []).map((c) => ({
-      id: String(c.id),
-      created: c.created ?? "",
-      public: c.jsdPublic !== false,
-      authorAccountId: c.author?.accountId ?? "",
-      text: typeof c.body === "string" ? c.body : adfText(c.body),
-    }));
+    const pd = (await jsonOrThrow(pr, "get comments")) as { comments?: PlatformComment[] };
+    return (pd.comments ?? []).map(mapPlatformComment);
   }
-  const data = (await jsonOrThrow(res, "get comments")) as {
-    values?: Array<{ id: string; created?: { iso8601?: string }; public: boolean; author?: { accountId?: string }; body?: string }>;
-  };
-  return (data.values ?? []).map((c) => ({
-    id: String(c.id),
-    created: c.created?.iso8601 ?? "",
-    public: Boolean(c.public),
-    authorAccountId: c.author?.accountId ?? "",
-    text: c.body ?? "",
-  }));
+  const data = (await jsonOrThrow(res, "get comments")) as { values?: ServiceDeskComment[] };
+  return (data.values ?? []).map(mapServiceDeskComment);
 }
 
 export async function setOwningTeam(issueKey: string, fieldId: string, team: Team): Promise<void> {
@@ -187,21 +200,26 @@ export async function isProjectAdmin(projectKey: string, accountId: string): Pro
 }
 
 /**
- * Checks (asApp) whether accountId holds every permission on the project of issueKey.
- * Fails closed: empty accountId or any API error returns false.
+ * Checks (asApp) whether accountId holds every permission on the issue itself, so issue security levels count.
+ * Fails closed: empty accountId, an empty permission list, a missing issue ID or any API error returns false.
  */
-export async function hasIssuePermissions(issueKey: string, accountId: string, permissions: readonly string[]): Promise<boolean> {
-  if (!accountId) return false;
+export async function hasIssuePermissions(
+  issueKey: string,
+  accountId: string,
+  permissions: readonly string[],
+  call: JiraCall = appCall,
+): Promise<boolean> {
+  if (!accountId || !permissions.length) return false;
   try {
-    const iRes = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}?fields=project`);
-    const projectId = Number(((await jsonOrThrow(iRes, "get issue project")) as { fields?: { project?: { id?: string } } }).fields?.project?.id);
-    if (!Number.isFinite(projectId)) return false;
-    const res = await asApp().requestJira(route`/rest/api/3/permissions/check`, {
+    const iRes = await call(route`/rest/api/3/issue/${issueKey}?fields=project`);
+    const issueId = Number(((await jsonOrThrow(iRes, "get issue id")) as { id?: string } | null)?.id);
+    if (!Number.isFinite(issueId) || issueId <= 0) return false;
+    const res = await call(route`/rest/api/3/permissions/check`, {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ accountId, projectPermissions: [{ permissions: [...permissions], projects: [projectId] }] }),
+      body: JSON.stringify({ accountId, projectPermissions: [{ permissions: [...permissions], issues: [issueId] }] }),
     });
-    return hasProjectPermissions(await jsonOrThrow(res, "check permissions"), projectId, permissions);
+    return grantedIssueIds(await jsonOrThrow(res, "check permissions"), permissions).has(issueId);
   } catch {
     return false;
   }
@@ -304,25 +322,32 @@ export async function getServiceDeskId(projectKey: string): Promise<string | nul
   return data.values?.find((d) => d.projectKey === projectKey)?.id ?? null;
 }
 
-export async function listRequestTypes(serviceDeskId: string): Promise<Array<{ id: string; name: string }>> {
-  const res = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
+/** Seedable request types, plus how many could not be checked (non-OK or thrown field lookup, e.g. 429/5xx). Unseedable types are not failures. */
+export async function listRequestTypes(
+  serviceDeskId: string,
+  call: JiraCall = appCall,
+): Promise<{ types: Array<{ id: string; name: string }>; lookupFailures: number }> {
+  const res = await call(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=100`);
   const data = (await jsonOrThrow(res, "list request types")) as { values?: Array<{ id: string; name: string }> };
   const all = (data.values ?? []).map((r) => ({ id: String(r.id), name: r.name }));
-  // Only types whose required fields are all ones the seed fills; a failed field lookup excludes the type.
+  // Only types with summary and description fields and no other required field.
   const checked = await Promise.all(
-    all.map(async (rt) => {
+    all.map(async (rt): Promise<{ rt: { id: string; name: string } | null; failed: boolean }> => {
       try {
-        const fr = await asApp().requestJira(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${rt.id}/field`);
-        if (!fr.ok) return null;
+        const fr = await call(route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${rt.id}/field`);
+        if (!fr.ok) return { rt: null, failed: true };
         const fd = (await fr.json()) as { requestTypeFields?: Array<{ fieldId: string; required?: boolean }> };
-        const required = (fd.requestTypeFields ?? []).filter((f) => f.required).map((f) => f.fieldId);
-        return seedableRequestType(required) ? rt : null;
+        const fields = (fd.requestTypeFields ?? []).map((f) => ({ fieldId: f.fieldId, required: Boolean(f.required) }));
+        return { rt: seedableRequestType(fields) ? rt : null, failed: false };
       } catch {
-        return null;
+        return { rt: null, failed: true };
       }
     }),
   );
-  return checked.filter((rt): rt is { id: string; name: string } => rt !== null);
+  return {
+    types: checked.flatMap((c) => (c.rt ? [c.rt] : [])),
+    lookupFailures: checked.filter((c) => c.failed).length,
+  };
 }
 
 export async function findSeedIssue(projectKey: string, summary: string): Promise<string | null> {
@@ -340,17 +365,28 @@ export async function findSeedIssue(projectKey: string, summary: string): Promis
   return data.issues?.find((i) => i.fields?.summary === summary)?.key ?? null;
 }
 
+/** Raises the request on behalf of `raiseOnBehalfOf` so the reporter is a real user; retries once without it on a 4xx (the user may not be allowed as a raiser). */
 export async function createSeedRequest(
   serviceDeskId: string,
   requestTypeId: string,
   summary: string,
   description: string,
+  raiseOnBehalfOf?: string,
+  call: JiraCall = appCall,
 ): Promise<string> {
-  const res = await asApp().requestJira(route`/rest/servicedeskapi/request`, {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ serviceDeskId, requestTypeId, requestFieldValues: { summary, description } }),
-  });
+  const send = (onBehalf?: string) =>
+    call(route`/rest/servicedeskapi/request`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        serviceDeskId,
+        requestTypeId,
+        requestFieldValues: { summary, description },
+        ...(onBehalf ? { raiseOnBehalfOf: onBehalf } : {}),
+      }),
+    });
+  let res = await send(raiseOnBehalfOf);
+  if (!res.ok && raiseOnBehalfOf && res.status >= 400 && res.status < 500) res = await send();
   return ((await jsonOrThrow(res, "create request")) as { issueKey: string }).issueKey;
 }
 
@@ -422,4 +458,79 @@ export async function getSeedIssueState(
 
 export async function listSeedCommentBodies(issueKey: string): Promise<string[]> {
   return (await getComments(issueKey)).map((c) => c.text);
+}
+
+/**
+ * Returns the subset of projectKeys whose project the user can browse (BROWSE_PROJECTS), checked asApp.
+ * Fails closed: empty accountId gives an empty set, and a key that does not resolve is left out.
+ * API errors propagate so the caller can decide (the actions treat them as nothing browsable).
+ */
+export async function browsableProjectKeys(accountId: string, projectKeys: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!accountId || !projectKeys.length) return out;
+  const resolved = (
+    await Promise.all(
+      projectKeys.map(async (key) => {
+        const res = await asApp().requestJira(route`/rest/api/3/project/${key}`);
+        if (res.status === 404 || res.status === 403 || res.status === 401) return null;
+        const id = Number(((await jsonOrThrow(res, "get project")) as { id?: string }).id);
+        return Number.isFinite(id) ? { key, id } : null;
+      }),
+    )
+  ).filter((p): p is { key: string; id: number } => p !== null);
+  if (!resolved.length) return out;
+  const res = await asApp().requestJira(route`/rest/api/3/permissions/check`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      accountId,
+      projectPermissions: [{ permissions: ["BROWSE_PROJECTS"], projects: resolved.map((p) => p.id) }],
+    }),
+  });
+  const body = await jsonOrThrow(res, "check permissions");
+  for (const p of resolved) if (hasProjectPermissions(body, p.id, ["BROWSE_PROJECTS"])) out.add(p.key);
+  return out;
+}
+
+const ISSUE_BATCH = 100;
+
+/**
+ * Returns the subset of issueKeys the user can browse, checked per issue (asApp), so issue security levels count.
+ * Works in batches of 100: one bulk fetch to resolve issue IDs, then one permission check per batch.
+ * Bulk fetch (not JQL) resolves the IDs because strict JQL rejects the whole query when one key no longer
+ * exists; bulk fetch leaves deleted issues out. A key that comes back under another key (moved issue) is left out.
+ * Fails closed: empty accountId, or any API error, gives an empty set.
+ */
+export async function browsableIssueKeys(accountId: string, issueKeys: string[], call: JiraCall = appCall): Promise<Set<string>> {
+  const out = new Set<string>();
+  const keys = [...new Set(issueKeys.filter((k) => typeof k === "string" && k !== ""))];
+  if (!accountId || !keys.length) return out;
+  try {
+    for (let i = 0; i < keys.length; i += ISSUE_BATCH) {
+      const batch = keys.slice(i, i + ISSUE_BATCH);
+      const wanted = new Set(batch);
+      const fRes = await call(route`/rest/api/3/issue/bulkfetch`, {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ issueIdsOrKeys: batch, fields: ["project"] }),
+      });
+      const found = ((await jsonOrThrow(fRes, "bulk fetch issues")) as { issues?: Array<{ id?: string; key?: string }> } | null)?.issues;
+      const idToKey = new Map<number, string>();
+      for (const issue of Array.isArray(found) ? found : []) {
+        const id = Number(issue?.id);
+        if (typeof issue?.key === "string" && wanted.has(issue.key) && Number.isFinite(id) && id > 0) idToKey.set(id, issue.key);
+      }
+      if (!idToKey.size) continue;
+      const pRes = await call(route`/rest/api/3/permissions/check`, {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ accountId, projectPermissions: [{ permissions: ["BROWSE_PROJECTS"], issues: [...idToKey.keys()] }] }),
+      });
+      const granted = grantedIssueIds(await jsonOrThrow(pRes, "check permissions"), ["BROWSE_PROJECTS"]);
+      for (const [id, key] of idToKey) if (granted.has(id)) out.add(key);
+    }
+  } catch {
+    return new Set();
+  }
+  return out;
 }

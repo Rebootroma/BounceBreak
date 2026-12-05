@@ -9,6 +9,8 @@ function fakeKv(): Kv {
   return {
     async get<T>(k: string) { return m.get(k) as T | undefined; },
     async set(k: string, v: unknown) { m.set(k, v); },
+    async setIfAbsent(k: string, v: unknown) { if (m.has(k)) return false; m.set(k, v); return true; },
+    async delete(k: string) { m.delete(k); },
     async listByPrefix<T>(p: string) {
       return [...m.entries()].filter(([k]) => k.startsWith(p)).map(([key, value]) => ({ key, value: value as T }));
     },

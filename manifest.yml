@@ -29,6 +29,16 @@ modules:
       resolver:
         function: panel-resolver
       render: native
+  jira:issueContext:
+    - key: bouncebreak-context
+      title: BounceBreak
+      label: BounceBreak
+      resource: panel
+      resolver:
+        function: panel-resolver
+      render: native
+      dynamicProperties:
+        function: context-status-fn
   jira:projectPage:
     - key: bouncebreak-page
       title: BounceBreak
@@ -51,8 +61,16 @@ modules:
       conversationStarters:
         - Which tickets bounced this week?
         - Which team pair bounces most?
-        - Draft the monthly SLA exception brief.
+        - Draft the monthly handoff exception brief.
       actions:
+        - list-bounces
+        - team-pair-stats
+        - get-intercept
+        - create-exception-brief
+  rovo:mcp:
+    - key: bouncebreak-mcp
+      name: BounceBreak MCP
+      tools:
         - list-bounces
         - team-pair-stats
         - get-intercept
@@ -95,7 +113,7 @@ modules:
       name: Create exception brief
       function: brief-fn
       actionVerb: CREATE
-      description: Posts the SLA exception brief as an internal comment on an issue. Only call after the user confirms the issue key.
+      description: Posts the handoff exception brief as an internal comment on an issue. Only call after the user confirms the issue key.
       inputs:
         days:
           title: Days
@@ -112,6 +130,8 @@ modules:
       handler: handlers/trigger.handle
     - key: panel-resolver
       handler: index.panelHandler
+    - key: context-status-fn
+      handler: index.contextStatusHandler
     - key: page-resolver
       handler: index.pageHandler
     - key: list-bounces-fn

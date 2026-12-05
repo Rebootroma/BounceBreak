@@ -1,6 +1,6 @@
 # BounceBreak
 
-BounceBreak is a Forge app for Jira Service Management. It catches tickets that bounce between teams. It proposes the team that resolved similar tickets before. When you accept, it routes the ticket and posts a handoff brief, so the customer is not asked the same questions again.
+BounceBreak is a Forge app for Jira Service Management. It catches tickets that bounce between teams. It proposes the team that resolved similar tickets before, and says why. When you accept, it sets the ticket's Owning team and posts a handoff brief, so the next team does not ask the customer the same questions again.
 
 Built for Atlassian Codegeist 2026.
 
@@ -23,20 +23,26 @@ There is no consent popup. The app acts as itself. The seed writes customer text
 1. Open your service project. In the sidebar, go to Apps, then BounceBreak. Click **Seed demo**. It takes about 20 seconds.
 2. Seed does this:
    - Adds the Owning team field (Network, Desktop, Identity, Access) to the project's screens.
-   - Creates 12 resolved past tickets and 3 open tickets, all labelled `bouncebreak-seed`.
+   - Creates 12 resolved past tickets and 3 open tickets, all labelled `bouncebreak-seed`. Seed raises tickets on your behalf, so you show as the reporter. If Jira does not allow that, the app is the reporter.
    - Reuses your existing request types, because apps cannot create them. It only uses types whose required fields are summary and description.
    - Re-running it reuses existing tickets.
-3. Open the ticket "[Demo] Can't connect to VPN from home". It starts with no Owning team. A hop is a change between two non-empty teams.
-4. Set Owning team to **Desktop**.
-5. Change it to **Network**.
-6. Change it back to **Desktop**. That is 2 hops.
-7. Open the BounceBreak panel. Use the apps/panel button at the top of the issue. The intercept card shows:
-   - The hop chain.
-   - A proposed owner, for example `Proposed owner: Identity — Identity resolved 4 of last 5 "Get IT help"`.
-   - An Evidence list of issue keys.
-   - Three buttons: Accept & route, Pick another, Dismiss.
-8. Click **Accept & route**. BounceBreak sets the Owning team. It posts an internal comment, "BounceBreak handoff brief". The comment has the hop chain and "Customer already answered (don't re-ask)". Forge LLM extracts those facts from the ticket, with a verbatim fallback. Accept also counts a prevented bounce.
-9. Go back to Apps, then BounceBreak. The manager page shows these tiles, each with issue-key links: Caught, Prevented, Dismissed, Re-bounced. It also shows the worst team pair and the open intercepts.
+3. Open the ticket "[Demo] Can't connect to VPN from home". It starts with Owning team **Network**. Seed sets the starting team only while the field is empty, so re-running it never overwrites your edits. A hop is a change between two non-empty teams.
+4. Change Owning team to **Desktop**. That is hop 1.
+5. Change it back to **Network**. That is hop 2.
+6. Look at the right-hand side of the issue. BounceBreak is listed there with a status lozenge: "1 hop" after the first change, "Bounced 2×" after the second. Click it to open the card. (The same card is also in the apps/panel button at the top of the issue.) The intercept card shows:
+   - A title by chain shape: "Ownership loop detected" when the ticket came back to a team it already had (Network → Desktop → Network), otherwise "Multiple handoffs detected".
+   - The hop chain, and how many handoffs happened in how long.
+   - A proposed owner and the reason, for example `Identity resolved 4 of 5 matching "VPN access" tickets (from the project's 50 latest resolved)`. The counts cover every past ticket the pick was scored on. The line also says when:
+     - the request type had no history and the same issue type was used instead;
+     - the best team was skipped because the ticket already left it, for example `(Network skipped: the ticket already left it)`;
+     - recency weighting, not the raw count, put the team first (`ranked first after weighting recent resolutions; its latest match closed 3 days ago`).
+   - If every team in the history is one the ticket already left, there is no proposal: "No eligible team — pick manually".
+   - Evidence: links to up to 5 of the matching tickets, with "showing 5 of N" when more matched.
+   - Accept & route, Dismiss, and Pick another. Pick another asks "Route to {team}?" before it does anything.
+7. Click **Accept & route**. BounceBreak sets the Owning team field. It posts an internal comment, "BounceBreak handoff brief", with the hop chain and "Already in the request and public replies (don't re-ask)". Forge LLM extracts those facts from the ticket description and its public comments, with a verbatim fallback. Public comments include agent replies, not only the customer's. The intercept counts as Routed and the lozenge changes to "Routed" (or "Dismissed" if you click Dismiss). If the field was set but the brief could not be posted, the card says so.
+8. Go back to Apps, then BounceBreak. The manager page shows these tiles, each with issue-key links: Caught, Routed, Dismissed, Re-bounced after decision. It also shows the most frequent handoff pair (every hop counts, one-off transfers included), the most frequent loop (A → B → A on one ticket), and the open intercepts.
+
+Accept sets the Owning team field and posts the brief. It does not change the assignee or the queue by itself. To route work by the field, give each team a JSM queue filtered on Owning team (for example, an "Identity" queue with `"Owning team" = Identity`). BounceBreak does not create queues.
 
 ## Bounce Desk
 
@@ -44,18 +50,32 @@ Bounce Desk is a Rovo agent for service desk managers. Open Rovo chat, go to age
 
 - "Which tickets bounced this week?"
 - "Which team pair bounces most?"
-- "Draft the monthly SLA exception brief."
+- "Draft the monthly handoff exception brief."
 
 Every number cites issue keys. If there is no data, it says "No data".
 
-The exception brief is posted only as an internal comment, on an issue key you confirm. There is no Confluence output.
+The handoff exception brief lists the hop chains, the counts and the time between handoffs. It does not read any SLA clock. It is posted only as an internal comment, on an issue key you confirm. There is no Confluence output.
+
+## MCP tools
+
+BounceBreak exposes the same four actions as tools through the Atlassian MCP server (`rovo:mcp` module "BounceBreak MCP"):
+
+- `list-bounces`, `team-pair-stats` and `get-intercept` are read-only.
+- `create-exception-brief` posts the brief as an internal comment. It checks that the calling user can browse the project and add comments on that issue.
+
+To use them:
+
+- **In Rovo Studio (tested):** create a custom agent and add the BounceBreak MCP tools.
+- **In an external MCP client (untested):** a site admin must first enable Atlassian's external MCP access, which is a preview feature. Then the user connects the client to the Atlassian MCP server and authorises it. We have not tested this path. When it is on, tool results (issue keys, hop chains, team names and counts) go to that external client.
+
+[skills/bouncebreak/SKILL.md](skills/bouncebreak/SKILL.md) is an open-source skill file you can add to that agent. It lists each tool, its inputs and the citation rules.
 
 ## How it works
 
 - A trigger listens for `avi:jira:updated:issue`. When Owning team changes between two non-empty teams, it records a hop.
-- At 2 hops, BounceBreak ranks the teams that resolved past tickets with the same request type. If there are none, it uses the same issue type. It proposes the best one and cites those tickets as evidence.
+- At 2 hops, BounceBreak reads the project's 50 most recent resolved tickets that have an Owning team. It keeps the ones with the same request type; if there are none, it uses the same issue type. Each team scores 1/(1 + age in days / 30) per matching ticket, so recent resolutions count more. Teams the ticket already left are skipped. It proposes the top team and cites its tickets as evidence. If no team is eligible, it proposes nothing.
 - The issue panel shows the card. Accept, Pick another and Dismiss update the ticket and the counters.
-- Accept posts the internal handoff brief. Forge LLM extracts the customer's answers, with a verbatim fallback.
+- Accept sets the Owning team and posts the internal handoff brief. Forge LLM extracts facts already given in the description and public comments, with a verbatim fallback.
 - The manager page and the Bounce Desk actions read the same stored data.
 
 ## Development
