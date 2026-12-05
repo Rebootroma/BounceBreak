@@ -25,6 +25,11 @@ export function worstPairLine(stats: Stats): string {
   return p ? `${p.a} ↔ ${p.b}: ${p.count} hops (${list(p.issueKeys)})` : "None";
 }
 
+export function loopPairLine(stats: Stats): string {
+  const p = stats.loopPair;
+  return p ? `${p.a} ↔ ${p.b}: ${p.count} ${p.count === 1 ? "loop" : "loops"} (${list(p.issueKeys)})` : "None";
+}
+
 export const EXCEPTION_BRIEF_HEADER = "BounceBreak handoff exception brief";
 /** Headers of earlier versions; comments that start with them are still the app's own output. */
 export const LEGACY_EXCEPTION_BRIEF_HEADERS: readonly string[] = ["BounceBreak SLA exception brief"];
@@ -58,6 +63,9 @@ export function exceptionBriefMarkdown(
     "",
     "## Most frequent handoff pair",
     worstPairLine(stats),
+    "",
+    "## Most frequent loop",
+    loopPairLine(stats),
     "",
     "## Routed vs dismissed",
     `- Routed: ${list(keysIn((i) => i.state === "prevented" || i.state === "prevented-manual"))}`,

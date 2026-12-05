@@ -31,11 +31,12 @@ test("prevented and dismissed keys appear under their section", () => {
   assert.match(pd, /H-2/);
   assert.match(section(md, "Handoff chains"), /H-1: Network → Desktop → Network/);
   assert.match(section(md, "Most frequent handoff pair"), /H-1/);
+  assert.match(section(md, "Most frequent loop"), /Desktop ↔ Network: 1 loop \(H-1\)/);
 });
 
 test("empty input: every section None, counts zero, no other digits", () => {
   const md = exceptionBriefMarkdown(computeStats([], [], range), [], [], win);
-  for (const s of ["Summary", "Handoff chains", "Most frequent handoff pair", "Routed vs dismissed"]) {
+  for (const s of ["Summary", "Handoff chains", "Most frequent handoff pair", "Most frequent loop", "Routed vs dismissed"]) {
     assert.match(section(md, s), /None/, s);
   }
   assert.equal(md.replace(/^Window:.*$/m, "").replace(/0/g, "").match(/\d/), null);
