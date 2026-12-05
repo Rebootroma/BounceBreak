@@ -1,4 +1,4 @@
-export { panelHandler } from "./handlers/panel";
+export { panelHandler, contextStatusHandler } from "./handlers/panel";
 export { pageHandler } from "./handlers/page";
 export {
   listBouncesHandler, teamPairStatsHandler, getInterceptHandler, createExceptionBriefHandler,

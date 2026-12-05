@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import ForgeReconciler, {
-  Button, ButtonGroup, Inline, Lozenge, SectionMessage, Select, Spinner, Stack, Text,
+  Button, ButtonGroup, Inline, Link, SectionMessage, Select, Spinner, Stack, Text,
 } from "@forge/react";
 import { invoke } from "@forge/bridge";
+import { handoffTitle } from "../bounce/hops";
 
 const duration = (from, to) => {
   const mins = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60000));
@@ -17,13 +18,14 @@ const App = () => {
   const [state, setState] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [showEvidence, setShowEvidence] = useState(false);
+  const [pending, setPending] = useState(null);
 
   useEffect(() => {
     invoke("getState").then(setState).catch((e) => setError(String(e?.message ?? e)));
   }, []);
 
   const act = async (action) => {
+    setPending(null);
     setBusy(true);
     setError(null);
     try {
@@ -57,23 +59,32 @@ const App = () => {
 
   if (intercept.state !== "open") {
     const routed = intercept.state === "dismissed" ? "Dismissed" : `Routed to ${intercept.routedTo}`;
+    const briefMissing =
+      intercept.state !== "dismissed" && intercept.briefPosted === false ? (
+        <SectionMessage appearance="warning">
+          <Text>Routed, but the handoff brief was not posted. Add it manually or contact an admin.</Text>
+        </SectionMessage>
+      ) : null;
     return (
       <Stack space="space.100">
         {errorMsg}
+        {briefMissing}
         {verbatimBanner}
         <Text weight="bold">{routed}</Text>
         {intercept.briefKind ? (
           <Text>Brief: {intercept.briefKind === "ai" ? "AI-extracted" : "Verbatim"}</Text>
         ) : null}
-        <Text>Re-bounced {intercept.rebounces} time(s) since</Text>
+        <Text>Re-bounced {intercept.rebounces} time(s) since the decision</Text>
       </Stack>
     );
   }
 
-  const title = `Bounced ${hops.length}× in ${duration(hops[0].at, hops[hops.length - 1].at)}`;
+  const title = handoffTitle(hops);
+  const span = `${hops.length} handoffs in ${duration(hops[0].at, hops[hops.length - 1].at)}`;
   const noHistory = proposal.team === null;
   const keeping = !noHistory && proposal.team === hops[hops.length - 1]?.to;
   const pickable = teams.filter((t) => t !== hops[hops.length - 1]?.to);
+  const evidenceTotal = proposal.evidenceTotal ?? proposal.evidence.length;
 
   return (
     <Stack space="space.150">
@@ -81,8 +92,9 @@ const App = () => {
       <SectionMessage appearance="warning" title={title}>
         <Stack space="space.100">
           <Text>{chainOf(hops)}</Text>
+          <Text>{span}</Text>
           {noHistory ? (
-            <Text>No history — pick manually</Text>
+            <Text>{proposal.why || "No history — pick manually"}</Text>
           ) : keeping ? (
             <Text>Keep with {proposal.team}</Text>
           ) : (
@@ -91,17 +103,16 @@ const App = () => {
           {!noHistory ? <Text>{proposal.why}</Text> : null}
           {proposal.evidence.length > 0 ? (
             <Stack space="space.050">
-              <Button appearance="subtle" onClick={() => setShowEvidence(!showEvidence)}>
-                {showEvidence ? "Hide evidence" : `Evidence (${proposal.evidence.length})`}
-              </Button>
-              {showEvidence
-                ? proposal.evidence.map((e) => (
-                    <Inline key={e.issueKey} space="space.100">
-                      <Lozenge>{e.issueKey}</Lozenge>
-                      <Text>{e.team}</Text>
-                    </Inline>
-                  ))
-                : null}
+              <Text weight="bold">
+                {evidenceTotal > proposal.evidence.length
+                  ? `Evidence (showing ${proposal.evidence.length} of ${evidenceTotal})`
+                  : `Evidence (${proposal.evidence.length})`}
+              </Text>
+              <Inline space="space.100" shouldWrap>
+                {proposal.evidence.map((e) => (
+                  <Link key={e.issueKey} href={`/browse/${e.issueKey}`} openNewTab>{e.issueKey}</Link>
+                ))}
+              </Inline>
             </Stack>
           ) : null}
         </Stack>
@@ -118,9 +129,19 @@ const App = () => {
       <Select
         placeholder="Pick another"
         isDisabled={busy}
+        value={pending ? { label: pending, value: pending } : null}
         options={pickable.map((t) => ({ label: t, value: t }))}
-        onChange={(o) => o && act({ kind: "pick", team: o.value })}
+        onChange={(o) => setPending(o ? o.value : null)}
       />
+      {pending ? (
+        <Stack space="space.100">
+          <Text>Route to {pending}?</Text>
+          <ButtonGroup>
+            <Button appearance="primary" isDisabled={busy} onClick={() => act({ kind: "pick", team: pending })}>Confirm</Button>
+            <Button isDisabled={busy} onClick={() => setPending(null)}>Cancel</Button>
+          </ButtonGroup>
+        </Stack>
+      ) : null}
     </Stack>
   );
 };

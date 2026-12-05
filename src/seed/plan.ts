@@ -1,7 +1,8 @@
 import type { Team } from "../types";
 
 export type SeedResolved = { summary: string; requestType: string; finalTeam: Team; description: string };
-export type SeedOpen = { summary: string; requestType: string; description: string; comments: string[] };
+/** startTeam is set only while the Owning team is empty. It differs from the team the history favours, so the 2-hop demo ends in a re-route proposal. */
+export type SeedOpen = { summary: string; requestType: string; description: string; startTeam: Team; comments: string[] };
 
 const r = (requestType: string, finalTeam: Team, title: string, description: string): SeedResolved => ({
   summary: `[Demo] ${title}`,
@@ -32,18 +33,21 @@ export function seedPlan(): { requestTypes: string[]; resolved: SeedResolved[]; 
         summary: "[Demo] Can't connect to VPN from home",
         requestType: "VPN access",
         description: "Can't connect to VPN from home since this morning.",
+        startTeam: "Network",
         comments: ["I'm on macOS 15.1.", "The error says AUTH_TIMEOUT after about 30 seconds."],
       },
       {
         summary: "[Demo] New laptop will not finish setup",
         requestType: "Laptop setup",
         description: "My new laptop got stuck during setup and I can't start work.",
+        startTeam: "Access",
         comments: ["It's a Windows 11 23H2 machine.", "Setup stops with error 0x80180014.", "I'm at the Denver office."],
       },
       {
         summary: "[Demo] Locked out of my account",
         requestType: "Account unlock",
         description: "I'm locked out and can't sign in to anything.",
+        startTeam: "Identity",
         comments: ["I'm in the Chicago office on a Windows 10 desktop.", "The message says ACCOUNT_LOCKED (error 775)."],
       },
     ],
