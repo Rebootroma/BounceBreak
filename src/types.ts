@@ -6,6 +6,8 @@ export type Proposal = { team: Team | null; keep: boolean; why: string; evidence
 export type Intercept = {
   issueKey: string; state: InterceptState; proposal: Proposal; createdAt: string;
   decidedAt?: string; routedTo?: Team; briefKind?: "ai" | "verbatim"; rebounces: number;
+  /** Set on accept/pick: false when the handoff brief comment could not be posted (the routing still happened). */
+  briefPosted?: boolean;
 };
 export type HistoryTicket = { issueKey: string; requestType: string | null; issueType: string; finalTeam: Team; resolvedAt: string };
 export type CustomerText = { id: string; at: string; text: string; source: "description" | "comment" };

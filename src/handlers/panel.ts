@@ -49,6 +49,8 @@ export async function getPanelState(issueKey: string, deps: PanelDeps, accountId
 }
 
 export const PERMISSION_REFUSAL = "You need Edit and Comment permission on this project.";
+export const ALREADY_DECIDED = "Already decided";
+export const ALREADY_RESOLVED = "Ticket is already resolved";
 
 export async function decide(issueKey: string, action: Action, deps: PanelDeps, accountId?: string): Promise<Intercept> {
   const { store, jira, chat, now } = deps;
@@ -58,42 +60,76 @@ export async function decide(issueKey: string, action: Action, deps: PanelDeps, 
   if (!["accept", "pick", "dismiss"].includes((action as { kind?: string } | null)?.kind ?? "")) throw new Error("Unknown action");
   const current = await store.getIntercept(issueKey);
   if (!current) throw new Error("No intercept for this issue");
-  if (current.state !== "open") throw new Error("Already decided");
-  const decidedAt = now().toISOString();
+  if (current.state !== "open") throw new Error(ALREADY_DECIDED);
+  if (action.kind === "pick" && !TEAMS.includes(action.team)) throw new Error("Unknown team");
+  if (action.kind === "accept" && !current.proposal.team) throw new Error("No team to route to");
 
-  if (action.kind === "dismiss") {
-    const saved: Intercept = { ...current, state: "dismissed", decidedAt };
+  // Only one decision per issue: two users can both pass the open check above, but only one gets the claim.
+  if (!(await store.claimDecision(issueKey, { accountId, at: now().toISOString() }))) throw new Error(ALREADY_DECIDED);
+
+  // Until something is written to Jira, any failure gives the claim back so the user can retry.
+  // Once the field or the comment is written, the claim is kept so a retry cannot write twice.
+  let committed = false;
+  try {
+    const fresh = await store.getIntercept(issueKey);
+    if (!fresh || fresh.state !== "open") throw new Error(ALREADY_DECIDED);
+    const decidedAt = now().toISOString();
+
+    if (action.kind === "dismiss") {
+      const saved: Intercept = { ...fresh, state: "dismissed", decidedAt };
+      await store.saveIntercept(saved);
+      committed = true;
+      return forViewer(saved, deps, accountId);
+    }
+
+    const { proposal } = fresh;
+    const routedTo = action.kind === "pick" ? action.team : (proposal.team as Team);
+    const hops = await store.getHops(issueKey);
+
+    // Live state, read after claiming: a resolved ticket is refused, and the field write uses the current team.
+    const [ctx, comments] = await Promise.all([jira.getIssueContext(issueKey), jira.getComments(issueKey)]);
+    if (ctx.resolved) throw new Error(ALREADY_RESOLVED);
+    const input = customerInput({ description: ctx.description, created: ctx.created }, comments);
+    const { facts, kind } = await extractFacts(input, { chat, timeoutMs: 10000 });
+
+    if (needsFieldWrite(ctx.currentTeam, routedTo)) {
+      const config = await store.getConfig();
+      const fieldId = config.fieldId ?? (await jira.findOwningTeamFieldId(config.fieldMode ?? "forge"));
+      if (!fieldId) throw new Error("Owning team field not found");
+      await jira.setOwningTeam(issueKey, fieldId, routedTo);
+      committed = true;
+    }
+
+    const adf = briefAdf({ hops, routedTo, facts, kind, routing: routingLine({ routedTo, how: action.kind, currentTeam: ctx.currentTeam, proposal }) });
+    let briefPosted = false;
+    let postError: unknown;
+    for (let attempt = 0; attempt < 2 && !briefPosted; attempt++) {
+      try {
+        await jira.postInternalComment(issueKey, adf);
+        briefPosted = true;
+        committed = true;
+      } catch (e) {
+        postError = e;
+      }
+    }
+    // Nothing written yet (the team was already right): fail so the user can retry the whole decision.
+    if (!briefPosted && !committed) throw postError;
+
+    // The field was written but the brief was not: record the decision anyway and flag the missing brief.
+    const saved: Intercept = {
+      ...fresh,
+      state: action.kind === "accept" ? "prevented" : "prevented-manual",
+      routedTo,
+      briefKind: kind,
+      briefPosted,
+      decidedAt,
+    };
     await store.saveIntercept(saved);
     return forViewer(saved, deps, accountId);
+  } catch (e) {
+    if (!committed) await store.releaseDecision(issueKey).catch(() => undefined);
+    throw e;
   }
-
-  const { proposal } = current;
-  if (action.kind === "pick" && !TEAMS.includes(action.team)) throw new Error("Unknown team");
-  if (action.kind === "accept" && !proposal.team) throw new Error("No team to route to");
-  const routedTo = action.kind === "pick" ? action.team : (proposal.team as Team);
-  const hops = await store.getHops(issueKey);
-
-  const [ctx, comments] = await Promise.all([jira.getIssueContext(issueKey), jira.getComments(issueKey)]);
-  const input = customerInput({ description: ctx.description, created: ctx.created }, comments);
-  const { facts, kind } = await extractFacts(input, { chat, timeoutMs: 10000 });
-
-  if (needsFieldWrite(ctx.currentTeam, routedTo)) {
-    const config = await store.getConfig();
-    const fieldId = config.fieldId ?? (await jira.findOwningTeamFieldId(config.fieldMode ?? "forge"));
-    if (!fieldId) throw new Error("Owning team field not found");
-    await jira.setOwningTeam(issueKey, fieldId, routedTo);
-  }
-  await jira.postInternalComment(issueKey, briefAdf({ hops, routedTo, facts, kind, routing: routingLine({ routedTo, how: action.kind, currentTeam: ctx.currentTeam, proposal }) }));
-
-  const saved: Intercept = {
-    ...current,
-    state: action.kind === "accept" ? "prevented" : "prevented-manual",
-    routedTo,
-    briefKind: kind,
-    decidedAt,
-  };
-  await store.saveIntercept(saved);
-  return forViewer(saved, deps, accountId);
 }
 
 // Resolver wiring: Forge packages are imported lazily so Node tests never load them.

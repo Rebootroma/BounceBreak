@@ -5,6 +5,7 @@ export type Kv = {
   set(k: string, v: unknown): Promise<void>;
   /** Writes only when the key is absent. Returns false when the key already exists. */
   setIfAbsent(k: string, v: unknown): Promise<boolean>;
+  delete(k: string): Promise<void>;
   listByPrefix<T>(p: string): Promise<Array<{ key: string; value: T }>>;
 };
 
@@ -33,6 +34,10 @@ export function kvsAdapter(): Kv {
         throw e;
       }
     },
+    async delete(k: string) {
+      const { kvs } = await import("@forge/kvs");
+      await kvs.delete(k);
+    },
     async listByPrefix<T>(p: string) {
       const { kvs, WhereConditions } = await import("@forge/kvs");
       const out: Array<{ key: string; value: T }> = [];
@@ -51,6 +56,9 @@ export function kvsAdapter(): Kv {
 
 const hopKey = (issueKey: string, id: string) => `hop:${issueKey}:${id}`;
 const intKey = (issueKey: string) => `int:${issueKey}`;
+const decKey = (issueKey: string) => `dec:${issueKey}`;
+
+export type DecisionClaim = { accountId: string; at: string };
 const byAt = (a: Hop, b: Hop) => a.at.localeCompare(b.at);
 
 export function createStore(kv: Kv) {
@@ -72,6 +80,14 @@ export function createStore(kv: Kv) {
     },
     saveIntercept(i: Intercept): Promise<void> {
       return kv.set(intKey(i.issueKey), i);
+    },
+    /** Claims the one decision for an issue (set-if-absent). False when someone already holds or used the claim. */
+    claimDecision(issueKey: string, claim: DecisionClaim): Promise<boolean> {
+      return kv.setIfAbsent(decKey(issueKey), claim);
+    },
+    /** Gives the claim back so the decision can be retried. Only for failures before any Jira write. */
+    releaseDecision(issueKey: string): Promise<void> {
+      return kv.delete(decKey(issueKey));
     },
     // The trailing "-" keeps project IT from matching ITS-1.
     async listIntercepts(projectKey?: string): Promise<Intercept[]> {

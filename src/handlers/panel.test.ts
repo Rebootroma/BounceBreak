@@ -10,6 +10,7 @@ function fakeKv(): Kv {
     async get<T>(k: string) { return m.get(k) as T | undefined; },
     async set(k: string, v: unknown) { m.set(k, v); },
     async setIfAbsent(k: string, v: unknown) { if (m.has(k)) return false; m.set(k, v); return true; },
+    async delete(k: string) { m.delete(k); },
     async listByPrefix<T>(p: string) {
       return [...m.entries()].filter(([k]) => k.startsWith(p)).map(([key, value]) => ({ key, value: value as T }));
     },
@@ -21,8 +22,16 @@ const ACCT = "acct-1";
 const hop = (id: string, from: string, to: string, at: string) =>
   ({ id, issueKey: KEY, from, to, actorAccountId: null, at });
 
-async function setup(opts: { keep?: boolean; llm?: "ok" | "fail"; currentTeam?: Team | null; allowed?: boolean; visible?: (keys: string[]) => Set<string> } = {}) {
-  const store = createStore(fakeKv());
+type SetupOpts = {
+  keep?: boolean; llm?: "ok" | "fail"; currentTeam?: Team | null; allowed?: boolean; visible?: (keys: string[]) => Set<string>;
+  resolved?: boolean;
+  /** How many of the first calls to each Jira operation throw. */
+  failContext?: number; failSet?: number; failPosts?: number;
+};
+
+async function setup(opts: SetupOpts = {}) {
+  const kv = fakeKv();
+  const store = createStore(kv);
   await store.setConfig({ fieldId: "customfield_10100", fieldMode: "forge" });
   await store.appendHop(hop("c1", "Network", "Desktop", "2026-11-02T00:00:00Z"));
   await store.appendHop(hop("c2", "Desktop", "Identity", "2026-11-02T01:30:00Z"));
@@ -31,19 +40,26 @@ async function setup(opts: { keep?: boolean; llm?: "ok" | "fail"; currentTeam?: 
     proposal: { team: "Access", keep: opts.keep ?? false, why: "Access resolved 3 similar", evidence: [] },
   };
   await store.saveIntercept(intercept);
-  const calls = { set: [] as unknown[][], posted: [] as unknown[], perm: [] as unknown[][] };
+  const calls = { set: [] as unknown[][], posted: [] as unknown[], perm: [] as unknown[][], context: 0, setAttempts: 0, postAttempts: 0 };
   const jira = {
     async hasIssuePermissions(...a: unknown[]) { calls.perm.push(a); return opts.allowed ?? true; },
     async findOwningTeamFieldId() { return "customfield_10100"; },
     async getIssueContext() {
+      if (++calls.context <= (opts.failContext ?? 0)) throw new Error("get issue failed (503)");
       return {
-        requestType: null, issueType: "Task", projectKey: "JSM", resolved: false,
+        requestType: null, issueType: "Task", projectKey: "JSM", resolved: opts.resolved ?? false,
         currentTeam: opts.currentTeam ?? null, description: "VPN fails with error 809", created: "2026-11-01T00:00:00Z",
       };
     },
     async getComments() { return []; },
-    async setOwningTeam(...a: unknown[]) { calls.set.push(a); },
-    async postInternalComment(...a: unknown[]) { calls.posted.push(a); },
+    async setOwningTeam(...a: unknown[]) {
+      if (++calls.setAttempts <= (opts.failSet ?? 0)) throw new Error("set owning team failed (500)");
+      calls.set.push(a);
+    },
+    async postInternalComment(...a: unknown[]) {
+      if (++calls.postAttempts <= (opts.failPosts ?? 0)) throw new Error("post internal comment failed (500)");
+      calls.posted.push(a);
+    },
     async browsableIssueKeys(_a: string, keys: string[]) { return opts.visible ? opts.visible(keys) : new Set(keys); },
   };
   const chat = (async () => {
@@ -51,7 +67,7 @@ async function setup(opts: { keep?: boolean; llm?: "ok" | "fail"; currentTeam?: 
     return { choices: [{ message: { content: JSON.stringify([{ text: "VPN fails with error 809", sourceId: "description" }]) } }] };
   }) as unknown as PanelDeps["chat"];
   const deps: PanelDeps = { store, jira, chat, now: () => new Date("2026-12-01T00:00:00Z") };
-  return { store, deps, calls };
+  return { store, deps, calls, kv };
 }
 
 test("accept routes to proposed team, posts one comment, state prevented", async () => {
@@ -218,4 +234,118 @@ test("contextStatus maps intercept state and hop count to a lozenge", async () =
   assert.deepEqual(contextStatus(h(2), ic("dismissed")), lz("Dismissed", "default"));
   assert.deepEqual(contextStatus(h(1), null), lz("1 hop", "inprogress"));
   assert.deepEqual(contextStatus([], null), {});
+});
+
+// ---- Decision claim: race, retry and partial success ----
+
+test("two concurrent decides on one open intercept: one field write, one comment", async () => {
+  const { deps, calls, store } = await setup();
+  const results = await Promise.allSettled([
+    decide(KEY, { kind: "accept" }, deps, ACCT),
+    decide(KEY, { kind: "pick", team: "Identity" }, deps, "acct-2"),
+  ]);
+  const ok = results.filter((r) => r.status === "fulfilled");
+  const failed = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  assert.equal(ok.length, 1);
+  assert.equal(failed.length, 1);
+  assert.match(String(failed[0].reason), /Already decided/);
+  assert.equal(calls.set.length, 1);
+  assert.equal(calls.posted.length, 1);
+  assert.notEqual((await store.getIntercept(KEY))?.state, "open");
+});
+
+test("concurrent accept and dismiss: only one wins", async () => {
+  const { deps, calls } = await setup();
+  const results = await Promise.allSettled([
+    decide(KEY, { kind: "dismiss" }, deps, ACCT),
+    decide(KEY, { kind: "accept" }, deps, "acct-2"),
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.ok(calls.set.length + calls.posted.length === 0 || (calls.set.length === 1 && calls.posted.length === 1));
+});
+
+test("a failure before the field write releases the claim, so a retry succeeds", async () => {
+  const { deps, calls, store, kv } = await setup({ failContext: 1 });
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps, ACCT), /get issue failed/);
+  assert.equal(await kv.get("dec:JSM-1"), undefined);
+  assert.equal((await store.getIntercept(KEY))?.state, "open");
+  assert.equal(calls.set.length, 0);
+  const r = await decide(KEY, { kind: "accept" }, deps, ACCT);
+  assert.equal(r.state, "prevented");
+  assert.equal(r.briefPosted, true);
+  assert.equal(calls.set.length, 1);
+  assert.equal(calls.posted.length, 1);
+});
+
+test("a failed field write releases the claim", async () => {
+  const { deps, calls, kv } = await setup({ failSet: 1 });
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps, ACCT), /set owning team failed/);
+  assert.equal(await kv.get("dec:JSM-1"), undefined);
+  assert.equal(calls.posted.length, 0);
+  assert.equal((await decide(KEY, { kind: "accept" }, deps, ACCT)).state, "prevented");
+});
+
+test("comment retried once: second attempt succeeds", async () => {
+  const { deps, calls } = await setup({ failPosts: 1 });
+  const r = await decide(KEY, { kind: "accept" }, deps, ACCT);
+  assert.equal(calls.postAttempts, 2);
+  assert.equal(calls.posted.length, 1);
+  assert.equal(r.briefPosted, true);
+});
+
+test("comment failing twice after the field write: saved as decided with briefPosted false", async () => {
+  const { deps, calls, store, kv } = await setup({ failPosts: 2 });
+  const r = await decide(KEY, { kind: "accept" }, deps, ACCT);
+  assert.equal(calls.postAttempts, 2);
+  assert.equal(calls.set.length, 1);
+  assert.equal(r.state, "prevented");
+  assert.equal(r.briefPosted, false);
+  const stored = await store.getIntercept(KEY);
+  assert.equal(stored?.state, "prevented");
+  assert.equal(stored?.briefPosted, false);
+  assert.ok(await kv.get("dec:JSM-1"));
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps, ACCT), /Already decided/);
+  assert.equal(calls.set.length, 1);
+});
+
+test("comment failing twice with no field write (team already right): claim released, error shown", async () => {
+  const { deps, calls, store, kv } = await setup({ keep: true, currentTeam: "Access", failPosts: 2 });
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps, ACCT), /post internal comment failed/);
+  assert.equal(calls.set.length, 0);
+  assert.equal(await kv.get("dec:JSM-1"), undefined);
+  assert.equal((await store.getIntercept(KEY))?.state, "open");
+});
+
+test("resolved ticket is refused and the claim released", async () => {
+  const { deps, calls, store, kv } = await setup({ resolved: true });
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps, ACCT), /Ticket is already resolved/);
+  await assert.rejects(decide(KEY, { kind: "pick", team: "Identity" }, deps, ACCT), /Ticket is already resolved/);
+  assert.equal(calls.set.length, 0);
+  assert.equal(calls.posted.length, 0);
+  assert.equal(await kv.get("dec:JSM-1"), undefined);
+  assert.equal((await store.getIntercept(KEY))?.state, "open");
+});
+
+test("field write uses the live current team read after the claim", async () => {
+  const { deps, calls } = await setup({ currentTeam: "Access" });
+  const r = await decide(KEY, { kind: "accept" }, deps, ACCT);
+  assert.equal(calls.set.length, 0);
+  assert.equal(r.routedTo, "Access");
+});
+
+test("dismiss takes the claim; a later accept is refused", async () => {
+  const { deps, calls, kv } = await setup();
+  await decide(KEY, { kind: "dismiss" }, deps, ACCT);
+  assert.deepEqual(await kv.get("dec:JSM-1"), { accountId: ACCT, at: "2026-12-01T00:00:00.000Z" });
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps, ACCT), /Already decided/);
+  assert.equal(calls.set.length + calls.posted.length, 0);
+});
+
+test("a held claim blocks a decide even while the record still says open", async () => {
+  const { deps, calls, store } = await setup();
+  assert.equal(await store.claimDecision(KEY, { accountId: "other", at: "x" }), true);
+  await assert.rejects(decide(KEY, { kind: "accept" }, deps, ACCT), /Already decided/);
+  assert.equal(calls.set.length + calls.posted.length, 0);
+  await store.releaseDecision(KEY);
+  assert.equal((await decide(KEY, { kind: "accept" }, deps, ACCT)).state, "prevented");
 });
