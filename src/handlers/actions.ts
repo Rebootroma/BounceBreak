@@ -3,6 +3,13 @@ import { chainOf, exceptionBriefMarkdown, summaryLines, worstPairLine } from "..
 import { toAdfParagraph } from "../jira/rest";
 import type { Hop, Intercept } from "../types";
 
+/** Words for people: the stored state names predate the "Routed" wording. */
+export function stateLabel(i: Pick<Intercept, "state" | "routedTo">): string {
+  if (i.state === "prevented") return `routed to ${i.routedTo ?? "the proposed team"} (proposal accepted)`;
+  if (i.state === "prevented-manual") return `routed to ${i.routedTo ?? "a picked team"} (team picked by hand)`;
+  return i.state;
+}
+
 export type ActionDeps = {
   store: { listIntercepts(projectKey?: string): Promise<Intercept[]>; listAllHops(projectKey?: string): Promise<Hop[]>; getIntercept(k: string): Promise<Intercept | undefined> };
   now: () => Date;
@@ -70,7 +77,7 @@ export async function listBounces(input: { days?: unknown }, deps: ActionDeps, a
   const { intercepts, hops } = await load(days, deps, accountId);
   if (!intercepts.length) return `No bounces in the last ${days} days.`;
   return intercepts
-    .map((i) => `${i.issueKey}: ${chainOf(hopsFor(hops, i.issueKey)) || "no hops recorded"} — ${i.state}`)
+    .map((i) => `${i.issueKey}: ${chainOf(hopsFor(hops, i.issueKey)) || "no hops recorded"} — ${stateLabel(i)}`)
     .join("\n");
 }
 
@@ -97,7 +104,7 @@ export async function getIntercept(input: { issueKey?: unknown }, deps: ActionDe
   const hops = (await deps.store.listAllHops(projectOf(key))).filter((h) => h.issueKey === key).sort((a, b) => a.at.localeCompare(b.at));
   return [
     `${key}: ${chainOf(hops) || "no hops recorded"}`,
-    `State: ${i.state}`,
+    `State: ${stateLabel(i)}`,
     `Proposal: ${p.keep ? `keep with current team` : p.team ? `route to ${p.team}` : "no proposal"} — ${p.why || "no reason recorded"}`,
     `Evidence: ${evidence.length ? evidence.map((e) => `${e.issueKey} (${e.team})`).join(", ") : "None"}`,
   ].join("\n");

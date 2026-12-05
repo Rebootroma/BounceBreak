@@ -35,7 +35,7 @@ const hops = [
 
 test("listBounces empty and in-range only", async () => {
   assert.equal(await listBounces({}, deps().d, "u1"), "No bounces in the last 7 days.");
-  assert.equal(await listBounces({}, deps(data, hops).d, "u1"), "HD-1: Network → Desktop → Network — prevented");
+  assert.equal(await listBounces({}, deps(data, hops).d, "u1"), "HD-1: Network → Desktop → Network — routed to the proposed team (proposal accepted)");
 });
 
 test("listBounces bad days falls back to default", async () => {
@@ -216,4 +216,12 @@ test("createExceptionBrief drops issues the caller cannot browse within the proj
   await createExceptionBrief({ issueKey: "HD-1" }, d, "u1");
   assert.match(body, /HD-1/);
   assert.doesNotMatch(body, /HD-2/);
+});
+
+test("stateLabel words decisions for people, not stored state names", async () => {
+  const { stateLabel } = await import("./actions");
+  assert.equal(stateLabel({ state: "prevented", routedTo: "Identity" }), "routed to Identity (proposal accepted)");
+  assert.equal(stateLabel({ state: "prevented-manual", routedTo: "Access" }), "routed to Access (team picked by hand)");
+  assert.equal(stateLabel({ state: "dismissed" }), "dismissed");
+  assert.equal(stateLabel({ state: "open" }), "open");
 });
