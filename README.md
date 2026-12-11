@@ -89,3 +89,7 @@ forge install
 ```
 
 `npm run build` type-checks with `tsc --noEmit`. Run `forge lint` before you deploy.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
