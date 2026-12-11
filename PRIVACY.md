@@ -43,4 +43,4 @@ Records stay in Forge Storage while the app is installed. Uninstalling the app r
 
 ## Contact
 
-Questions or requests: https://github.com/Rebootroma/Forge/issues
+Questions or requests: https://github.com/Rebootroma/BounceBreak/issues
