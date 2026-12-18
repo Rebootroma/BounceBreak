@@ -2,6 +2,8 @@
 
 BounceBreak is a Forge app for Jira Service Management. It catches tickets that bounce between teams. It proposes the team that resolved similar tickets before, and says why. When you accept, it sets the ticket's Owning team and posts a handoff brief, so the next team does not ask the customer the same questions again.
 
+Rovo can route a new request to a team the first time (Workforce Management's auto-assign, Service Request Helper). BounceBreak works after that routing has already failed: it notices when the ticket moves a second time, often back to a team it already had, and stops the loop while the agent can still act.
+
 Built for Atlassian Codegeist 2026.
 
 ## Install
@@ -26,10 +28,12 @@ There is no consent popup. The app acts as itself. The seed writes customer text
    - Creates 12 resolved past tickets and 3 open tickets, all labelled `bouncebreak-seed`. Seed raises tickets on your behalf, so you show as the reporter. If Jira does not allow that, the app is the reporter.
    - Reuses your existing request types, because apps cannot create them. It only uses types whose required fields are summary and description.
    - Re-running it reuses existing tickets.
+
+   The 12 resolved tickets are the history BounceBreak reads, so the proposal on the demo ticket comes from seeded data. On a real desk, the history builds as tickets with an Owning team are resolved after install. Until then, the card says "No history — pick manually".
 3. Open the ticket "[Demo] Can't connect to VPN from home". It starts with Owning team **Network**. Seed sets the starting team only while the field is empty, so re-running it never overwrites your edits. A hop is a change between two non-empty teams.
 4. Change Owning team to **Desktop**. That is hop 1.
 5. Change it back to **Network**. That is hop 2.
-6. Look at the right-hand side of the issue. BounceBreak is listed there with a status lozenge: "1 hop" after the first change, "Bounced 2×" after the second. Click it to open the card. (The same card is also in the apps/panel button at the top of the issue.) The intercept card shows:
+6. Look at the right-hand side of the issue. BounceBreak is listed there with a status lozenge: "1 hop" after the first change, "Bounced 2×" after the second. Click it to open the card. (The same card is also in the apps/panel button at the top of the issue.) The hop is recorded a few seconds after each change. If the card still says "No bounces yet", click **Refresh** in the card, and reload the issue to update the lozenge. The intercept card shows:
    - A title by chain shape: "Ownership loop detected" when the ticket came back to a team it already had (Network → Desktop → Network), otherwise "Multiple handoffs detected".
    - The hop chain, and how many handoffs happened in how long.
    - A proposed owner and the reason, for example `Identity resolved 4 of 5 matching "VPN access" tickets (from the project's 50 latest resolved)`. The counts cover every past ticket the pick was scored on. The line also says when:

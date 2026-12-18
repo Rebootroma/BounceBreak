@@ -48,6 +48,7 @@ test("teamPairStats renders keys; empty says No data", async () => {
   assert.match(await teamPairStats({}, deps().d, "u1"), /^No data/);
   const out = await teamPairStats({}, deps(data, hops).d, "u1");
   assert.match(out, /Most frequent handoff pair: Desktop ↔ Network: 2 hops \(HD-1\)/);
+  assert.match(out, /Most frequent loop: \w+ ↔ \w+: 1 loop \(HD-1\)/);
 });
 
 test("getIntercept validates key, handles missing, renders", async () => {
