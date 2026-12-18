@@ -14,7 +14,7 @@ This skill tells an agent how to use the four BounceBreak tools that the app exp
 | Tool | Kind | Inputs | Returns |
 |---|---|---|---|
 | `list-bounces` | read | `days` (optional, default 7, max 365) | Tickets that bounced, with each handoff chain and state |
-| `team-pair-stats` | read | `days` (optional, default 30, max 365) | Bounce counts and the team pair that bounces most, with issue keys |
+| `team-pair-stats` | read | `days` (optional, default 30, max 365) | Bounce counts, the team pair that bounces most and the most frequent loop (A → B → A), with issue keys |
 | `get-intercept` | read | `issueKey` (required, for example `HELP-12`) | One intercepted ticket: chain, proposed team, reason, state, evidence tickets |
 | `create-exception-brief` | write | `issueKey` (required), `days` (optional, default 30, max 365) | Posts the handoff exception brief (hop chains, counts, time between handoffs) as an internal comment on that issue |
 

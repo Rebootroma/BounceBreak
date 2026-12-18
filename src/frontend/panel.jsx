@@ -20,9 +20,11 @@ const App = () => {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
 
-  useEffect(() => {
+  const load = () => {
+    setError(null);
     invoke("getState").then(setState).catch((e) => setError(String(e?.message ?? e)));
-  }, []);
+  };
+  useEffect(load, []);
 
   const act = async (action) => {
     setPending(null);
@@ -47,6 +49,8 @@ const App = () => {
       <Stack space="space.100">
         <Text weight="bold">Hop history</Text>
         {hops.length === 0 ? <Text>No bounces yet</Text> : <Text>{chainOf(hops)}</Text>}
+        {/* The hop trigger runs a few seconds after the field change, so the panel cannot see it on first load. */}
+        <Button appearance="subtle" onClick={load}>Refresh</Button>
       </Stack>
     );
   }
