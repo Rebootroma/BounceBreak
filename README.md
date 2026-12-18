@@ -1,8 +1,8 @@
 # BounceBreak
 
-BounceBreak is a Forge app for Jira Service Management. It catches tickets that bounce between teams. It proposes the team that resolved similar tickets before, and says why. When you accept, it sets the ticket's Owning team and posts a handoff brief, so the next team does not ask the customer the same questions again.
+BounceBreak watches the Owning team field in Jira Service Management. When an open ticket changes teams twice, it shows the handoff chain and flags a return to a previous team. Agents can review similar resolved tickets, choose an owner and leave an internal brief with the details the customer already shared.
 
-Rovo can route a new request to a team the first time (Workforce Management's auto-assign, Service Request Helper). BounceBreak works after that routing has already failed: it notices when the ticket moves a second time, often back to a team it already had, and stops the loop while the agent can still act.
+BounceBreak currently tracks its own Owning team field. It does not monitor Jira's native Team field or change the assignee. Bounce Desk is the Rovo agent managers use to investigate handoffs.
 
 Built for Atlassian Codegeist 2026.
 
@@ -41,12 +41,13 @@ There is no consent popup. The app acts as itself. The seed writes customer text
      - the best team was skipped because the ticket already left it, for example `(Network skipped: the ticket already left it)`;
      - recency weighting, not the raw count, put the team first (`ranked first after weighting recent resolutions; its latest match closed 3 days ago`).
    - If every team in the history is one the ticket already left, there is no proposal: "No eligible team — pick manually".
+   - If the evidence is weak, there is no proposal. Weak means the top eligible team resolved fewer than 2 matching tickets, or less than half of all matching tickets (tickets from teams the ticket left still count). The card says `No clear owner — pick manually (top eligible team resolved N of M, ...)`. If two eligible teams tie for the top score, it says `No clear owner — tied evidence, pick manually`. The counts are past tickets, not a chance of success.
    - Evidence: links to up to 5 of the matching tickets, with "showing 5 of N" when more matched.
    - Accept & route, Dismiss, and Pick another. Pick another asks "Route to {team}?" before it does anything.
-7. Click **Accept & route**. BounceBreak sets the Owning team field. It posts an internal comment, "BounceBreak handoff brief", with the hop chain and "Already in the request and public replies (don't re-ask)". Forge LLM extracts those facts from the ticket description and its public comments, with a verbatim fallback. Public comments include agent replies, not only the customer's. The intercept counts as Routed and the lozenge changes to "Routed" (or "Dismissed" if you click Dismiss). If the field was set but the brief could not be posted, the card says so.
+7. Click **Accept & route**. BounceBreak sets the Owning team field. Then it tries to post an internal comment, "BounceBreak handoff brief", with the hop chain and "Already in the request and public replies (don't re-ask)". Forge LLM extracts those facts from the ticket description and its public comments, with a verbatim fallback. Public comments include agent replies, not only the customer's. The intercept counts as Routed and the lozenge changes to "Routed" (or "Dismissed" if you click Dismiss). If the field was set but the brief could not be posted, the card says so.
 8. Go back to Apps, then BounceBreak. The manager page shows these tiles, each with issue-key links: Caught, Routed, Dismissed, Re-bounced after decision. It also shows the most frequent handoff pair (every hop counts, one-off transfers included), the most frequent loop (A → B → A on one ticket), and the open intercepts.
 
-Accept sets the Owning team field and posts the brief. It does not change the assignee or the queue by itself. To route work by the field, give each team a JSM queue filtered on Owning team (for example, an "Identity" queue with `"Owning team" = Identity`). BounceBreak does not create queues.
+Accept sets the Owning team field and tries to post the brief. It does not change the assignee or the queue by itself. To route work by the field, a project admin must first set up a JSM queue per team, filtered on Owning team (for example, an "Identity" queue with `"Owning team" = Identity`). BounceBreak does not create queues.
 
 ## Bounce Desk
 
@@ -77,9 +78,9 @@ To use them:
 ## How it works
 
 - A trigger listens for `avi:jira:updated:issue`. When Owning team changes between two non-empty teams, it records a hop.
-- At 2 hops, BounceBreak reads the project's 50 most recent resolved tickets that have an Owning team. It keeps the ones with the same request type; if there are none, it uses the same issue type. Each team scores 1/(1 + age in days / 30) per matching ticket, so recent resolutions count more. Teams the ticket already left are skipped. It proposes the top team and cites its tickets as evidence. If no team is eligible, it proposes nothing.
+- At 2 hops, BounceBreak reads the project's 50 most recent resolved tickets that have an Owning team. It keeps the ones with the same request type; if there are none, it uses the same issue type. Each team scores 1/(1 + age in days / 30) per matching ticket, so recent resolutions count more. Teams the ticket already left are skipped. It proposes the top team and cites its tickets as evidence. If no team is eligible, or the evidence is weak or tied, it proposes nothing.
 - The issue panel shows the card. Accept, Pick another and Dismiss update the ticket and the counters.
-- Accept sets the Owning team and posts the internal handoff brief. Forge LLM extracts facts already given in the description and public comments, with a verbatim fallback.
+- Accept sets the Owning team and tries to post the internal handoff brief. Forge LLM extracts facts already given in the description and public comments, with a verbatim fallback.
 - The manager page and the Bounce Desk actions read the same stored data.
 
 ## Development

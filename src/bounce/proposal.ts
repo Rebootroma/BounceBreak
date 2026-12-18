@@ -50,13 +50,23 @@ export function proposeOwner(input: {
     const names = all.map(([t]) => t).join(", ");
     return { team: null, keep: false, why: `No eligible team — pick manually (the ticket already left ${names})`, evidence: [] };
   }
-  const picked = best(allowed)[0];
+  const top = best(allowed);
+  // Epsilon absorbs float summation order, so a tie gives the same answer whatever order history arrives in.
+  if (allowed.filter(([, s]) => top[1] - s < 1e-9).length > 1) {
+    return { team: null, keep: false, why: "No clear owner — tied evidence, pick manually", evidence: [] };
+  }
+  const picked = top[0];
   const unrestricted = best(all)[0];
 
   const newestFirst = [...candidates].sort((a, b) => Date.parse(b.resolvedAt) - Date.parse(a.resolvedAt));
   // Counts cover the same candidate set the pick was scored on.
   const n = counts.get(picked) ?? 0;
   const m = candidates.length;
+  // m includes teams the ticket left, so skipping them cannot inflate a weak match into a majority.
+  if (n < 2 || 2 * n < m) {
+    const basis = fallback ?? "same request type";
+    return { team: null, keep: false, why: `No clear owner — pick manually (top eligible team resolved ${n} of ${m}, ${basis})`, evidence: [] };
+  }
   const mine = newestFirst.filter((c) => c.finalTeam === picked);
   const evidence: Evidence[] = mine
     .slice(0, MAX_EVIDENCE)
