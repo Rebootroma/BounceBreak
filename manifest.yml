@@ -91,7 +91,7 @@ modules:
       name: Team pair stats
       function: team-pair-stats-fn
       actionVerb: GET
-      description: Returns bounce counts and the team pair that bounces most, with issue keys.
+      description: Returns bounce counts, the team pair that bounces most and the most frequent loop (A → B → A), with issue keys.
       inputs:
         days:
           title: Days
